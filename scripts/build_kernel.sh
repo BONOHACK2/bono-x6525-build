@@ -32,6 +32,22 @@ grep -q 'ums9230-infinix-x6525.dtb' arch/arm64/boot/dts/sprd/Makefile || \
   sed -i 's|ums9230-reeder-s19mps.dtb.*|&\n\t\tums9230-infinix-x6525.dtb\t\\|' \
     arch/arm64/boot/dts/sprd/Makefile
 
+log "== integrate TD4160 panel driver =="
+cp "$ROOT/drivers/panel-omnivision-td4160.c" drivers/gpu/drm/panel/
+cat >> drivers/gpu/drm/panel/Kconfig <<'EOF'
+
+config DRM_PANEL_OMNIVISION_TD4160
+	tristate "OmniVision TD4160 DSI panel (Infinix X6525)"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y here if you want to enable support for the OmniVision TD4160
+	  MIPI DSI panel (TXD/HX variants, 720x1612) as found in the Infinix
+	  Smart 8 (X6525). Init sequences recovered from stock DTBO overlay.
+EOF
+echo 'obj-$(CONFIG_DRM_PANEL_OMNIVISION_TD4160) += panel-omnivision-td4160.o' >> drivers/gpu/drm/panel/Makefile
+
 log "== config =="
 export ARCH=arm64
 make defconfig >>"$OUT/build.log" 2>&1
@@ -40,7 +56,7 @@ make defconfig >>"$OUT/build.log" 2>&1
   -e PINCTRL_SPRD -e PINCTRL_SPRD_UMS9230 -e GPIO_PMIC_EIC_SPRD \
   -e MFD_SC27XX_PMIC -e REGULATOR_SC2730 -e REGULATOR_UMP518 \
   -e DRM -e DRM_SPRD -e SPRD_IOMMU -e SPRD_PM_DOMAINS \
-  -e DRM_SIMPLEDRM -e BACKLIGHT_CLASS_DEVICE \
+  -e DRM_SIMPLEDRM -e BACKLIGHT_CLASS_DEVICE -e DRM_PANEL_OMNIVISION_TD4160 \
   -e DRM_FBDEV_EMULATION -e SCSI_UFS_SPRD \
   -e USB_MUSB_HDRC -e USB_MUSB_DUAL_ROLE -e USB_MUSB_SPRD -e PHY_SPRD_USB2 \
   -e USB_GADGET -e USB_LIBCOMPOSITE -e USB_CONFIGFS -e USB_CONFIGFS_SERIAL

@@ -139,7 +139,7 @@
  * the stock overlay (sprd,initial-command) — port, don't invent timings.
  */
 &dsi {
-	status = "disabled";	/* TODO: enable with TD4160 panel driver */
+	status = "okay"; /* panel driver: panel-omnivision-td4160.c (compile-validated path) */
 
 	#address-cells = <1>;
 	#size-cells = <0>;
