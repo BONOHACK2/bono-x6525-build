@@ -28,7 +28,27 @@
  */
 
 #include <linux/spi/spi.h>
-#include <linux/of_gpio.h>
+#include <linux/of.h>
+#include <linux/gpio/consumer.h>
+#include <linux/gpio.h>
+/* mainline compat: linux/of_gpio.h removed; emulate of_get_named_gpio_flags */
+enum of_gpio_flags { OF_GPIO_ACTIVE_LOW = 1 };
+static inline int of_get_named_gpio_flags(struct device_node *np,
+        const char *propname, int idx, enum of_gpio_flags *flags_out)
+{
+        struct gpio_desc *desc;
+        int gpio;
+        desc = fwnode_gpiod_get_index(of_fwnode_handle(np), propname, idx,
+                                      GPIOD_ASIS, propname);
+        if (IS_ERR(desc))
+                return PTR_ERR(desc);
+        gpio = desc_to_gpio(desc);
+        gpiod_put(desc);
+        if (flags_out)
+                *flags_out = 0;
+        return gpio;
+}
+
 #include "omnivision_tcm_core.h"
 
 static unsigned char *buf;
