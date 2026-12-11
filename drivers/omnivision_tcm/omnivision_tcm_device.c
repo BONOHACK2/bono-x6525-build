@@ -487,7 +487,7 @@ static int device_release(struct inode *inp, struct file *filp)
 	return 0;
 }
 
-static char *device_devnode(struct device *dev, umode_t *mode)
+static char *device_devnode(const struct device *dev, umode_t *mode)
 {
 	if (!mode)
 		return NULL;
@@ -520,14 +520,7 @@ static int device_create_class(void)
 
 static const struct file_operations device_fops = {
 	.owner = THIS_MODULE,
-#ifdef HAVE_UNLOCKED_IOCTL
 	.unlocked_ioctl = device_ioctl,
-#ifdef HAVE_COMPAT_IOCTL
-	.compat_ioctl = device_ioctl,
-#endif
-#else
-	.ioctl = device_ioctl,
-#endif
 	.llseek = device_llseek,
 	.read = device_read,
 	.write = device_write,
@@ -606,12 +599,14 @@ static int device_init(struct ovt_tcm_hcd *tcm_hcd)
 	}
 
 	if (bdata->irq_gpio >= 0) {
-		retval = gpio_export(bdata->irq_gpio, false);
+		struct gpio_desc *irq_desc = gpio_to_desc(bdata->irq_gpio);
+
+		retval = irq_desc ? gpiod_export(irq_desc, false) : -ENODEV;
 		if (retval < 0) {
 			LOGE(tcm_hcd->pdev->dev.parent,
 					"Failed to export GPIO\n");
 		} else {
-			retval = gpio_export_link(&tcm_hcd->pdev->dev,
+			retval = gpiod_export_link(&tcm_hcd->pdev->dev,
 					"attn", bdata->irq_gpio);
 			if (retval < 0) {
 				LOGE(tcm_hcd->pdev->dev.parent,
