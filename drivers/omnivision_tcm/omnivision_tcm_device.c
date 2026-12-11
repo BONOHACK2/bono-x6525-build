@@ -234,12 +234,7 @@ static int device_capture_touch_report_config(unsigned int count)
 	return 0;
 }
 
-#ifdef HAVE_UNLOCKED_IOCTL
 static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
-#else
-static int device_ioctl(struct inode *inp, struct file *filp, unsigned int cmd,
-		unsigned long arg)
-#endif
 {
 	int retval;
 	struct ovt_tcm_hcd *tcm_hcd = device_hcd->tcm_hcd;
