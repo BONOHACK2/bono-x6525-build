@@ -48,6 +48,11 @@ config DRM_PANEL_OMNIVISION_TD4160
 EOF
 echo 'obj-$(CONFIG_DRM_PANEL_OMNIVISION_TD4160) += panel-omnivision-td4160.o' >> drivers/gpu/drm/panel/Makefile
 
+log "== integrate OmniVision TCM touchscreen driver (downstream port) =="
+cp -r "$ROOT/drivers/omnivision_tcm" drivers/input/touchscreen/
+echo 'source "drivers/input/touchscreen/omnivision_tcm/Kconfig"' >> drivers/input/touchscreen/Kconfig
+echo 'obj-$(CONFIG_TOUCHSCREEN_OMNIVISION_TCM) += omnivision_tcm/' >> drivers/input/touchscreen/Makefile
+
 log "== config =="
 export ARCH=arm64
 make defconfig >>"$OUT/build.log" 2>&1
@@ -59,7 +64,10 @@ make defconfig >>"$OUT/build.log" 2>&1
   -e DRM_SIMPLEDRM -e BACKLIGHT_CLASS_DEVICE -e DRM_PANEL_OMNIVISION_TD4160 \
   -e DRM_FBDEV_EMULATION -e SCSI_UFS_SPRD \
   -e USB_MUSB_HDRC -e USB_MUSB_DUAL_ROLE -e USB_MUSB_SPRD -e PHY_SPRD_USB2 \
-  -e USB_GADGET -e USB_LIBCOMPOSITE -e USB_CONFIGFS -e USB_CONFIGFS_SERIAL
+  -e USB_GADGET -e USB_LIBCOMPOSITE -e USB_CONFIGFS -e USB_CONFIGFS_SERIAL \
+  -e TOUCHSCREEN_OMNIVISION_TCM -e TOUCHSCREEN_OMNIVISION_TCM_CORE \
+  -e TOUCHSCREEN_OMNIVISION_TCM_TOUCH -e TOUCHSCREEN_OMNIVISION_TCM_DEVICE \
+  -e TOUCHSCREEN_OMNIVISION_TCM_SPI -d TOUCHSCREEN_OMNIVISION_TCM_I2C
 make olddefconfig >>"$OUT/build.log" 2>&1
 cp .config "$OUT/kernel.config"
 

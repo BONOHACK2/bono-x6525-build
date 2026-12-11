@@ -184,8 +184,21 @@
  * TODO(verify): reset/irq GPIO phandles are fixup-relative in the overlay
  * (reset offset 0x91, irq offset 0x10) — resolve against base DTB first.
  */
-/* (node intentionally omitted until driver exists; see overlay_18_active.dts
- *  fragment@28 transsion-touchscreen@0 for the full property set) */
+/* Bus CONFIRMED: fragment@28 target symbol is spi3 -> spi@20150000.
+ * Driver: downstream omnivision_tcm (SPI), ported; OF match "omnivision,tcm-spi".
+ * TODO(verify): irq/reset GPIO controllers — overlay values are fixup-relative
+ * (irq offset 0x10, reset offset 0x91); resolve phandles against base DTB
+ * before enabling. Kept disabled for compile validation only. */
+&spi3 {
+	status = "okay";
+
+	touchscreen@0 {
+		compatible = "omnivision,tcm-spi";
+		reg = <0>;
+		spi-max-frequency = <9600000>; /* 0x927c00 CONFIRMED */
+		status = "disabled"; /* TODO(verify): irq/reset gpios (see above) */
+	};
+};
 
 /*
  * Camera: SPRD ISP, 3 physical sensors CONFIRMED by live dumpsys + overlay 18:
