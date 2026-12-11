@@ -1,0 +1,76 @@
+#!/bin/sh
+# X6525 (UMS9230) mainline kernel build — runs on GitHub Actions ubuntu-24.04-arm.
+# Self-contained: clones the PINNED upstream kernel, drops in our board DTS,
+# builds Image + DTB + minimal busybox initramfs, uploads artifacts + logs.
+# No firmware blobs, no credentials, no device access.
+set -eu
+PIN=4a5b97b821b846f9a25a99a4fdcb3040fd910965
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+OUT="$ROOT/out"; mkdir -p "$OUT"
+: > "$OUT/build.log"
+
+log() { echo "$@" | tee -a "$OUT/build.log"; }
+
+log "== toolchain =="
+gcc --version | head -1 | tee -a "$OUT/build.log"
+dtc --version 2>&1 | head -1 | tee -a "$OUT/build.log" || true
+
+log "== clone pinned kernel source =="
+git clone --depth 1 --filter=blob:none --branch ums9230 \
+  https://codeberg.org/ums9230-mainline/linux.git "$ROOT/linux" >>"$OUT/build.log" 2>&1
+cd "$ROOT/linux"
+git fetch --depth 1 origin "$PIN" >>"$OUT/build.log" 2>&1
+git checkout -q "$PIN"
+HEAD=$(git rev-parse HEAD)
+log "HEAD=$HEAD"
+if [ "$HEAD" != "$PIN" ]; then echo "PIN MISMATCH" | tee -a "$OUT/build.log"; exit 1; fi
+
+log "== integrate X6525 DTS =="
+cp "$ROOT/device/ums9230-infinix-x6525.dts" arch/arm64/boot/dts/sprd/
+grep -q 'ums9230-infinix-x6525.dtb' arch/arm64/boot/dts/sprd/Makefile || \
+  sed -i 's|ums9230-reeder-s19mps.dtb.*|&\n\t\tums9230-infinix-x6525.dtb\t\\|' \
+    arch/arm64/boot/dts/sprd/Makefile
+
+log "== config =="
+export ARCH=arm64
+make defconfig >>"$OUT/build.log" 2>&1
+./scripts/config \
+  -e ARCH_SPRD -e I2C_SPRD -e I2C_SPRD_HW_V2 -e SPI_SPRD -e SPI_SPRD_ADI \
+  -e PINCTRL_SPRD -e PINCTRL_SPRD_UMS9230 -e GPIO_PMIC_EIC_SPRD \
+  -e MFD_SC27XX_PMIC -e REGULATOR_SC2730 -e REGULATOR_UMP518 \
+  -e DRM -e DRM_SPRD -e SPRD_IOMMU -e SPRD_PM_DOMAINS \
+  -e DRM_SIMPLEDRM -e BACKLIGHT_CLASS_DEVICE \
+  -e DRM_FBDEV_EMULATION -e SCSI_UFS_SPRD \
+  -e USB_MUSB_HDRC -e USB_MUSB_DUAL_ROLE -e USB_MUSB_SPRD -e PHY_SPRD_USB2 \
+  -e USB_GADGET -e USB_LIBCOMPOSITE -e USB_CONFIGFS -e USB_CONFIGFS_SERIAL
+make olddefconfig >>"$OUT/build.log" 2>&1
+cp .config "$OUT/kernel.config"
+
+log "== build DTB + Image =="
+touch arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dts
+make -j"$(nproc)" Image arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb >>"$OUT/build.log" 2>&1
+
+log "== dtb validation (dtc round-trip) =="
+dtc -I dtb -O dts arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb -o /dev/null >>"$OUT/build.log" 2>&1 \
+  && log "DTB_VALID: dtc decompile OK" || log "DTB_VALID: FAIL (see log)"
+
+log "== minimal busybox initramfs (diagnostics) =="
+mkdir -p "$ROOT/initramfs/bin" "$ROOT/initramfs/proc" "$ROOT/initramfs/sys" "$ROOT/initramfs/dev"
+cp /bin/busybox "$ROOT/initramfs/bin/" 2>/dev/null || cp "$(command -v busybox)" "$ROOT/initramfs/bin/"
+for a in sh mount cat ln; do ln -sf busybox "$ROOT/initramfs/bin/$a"; done
+printf '%s\n' '#!/bin/sh' \
+  '/bin/mount -t proc proc /proc' \
+  '/bin/mount -t sysfs sys /sys' \
+  '/bin/mount -t devtmpfs dev /dev' \
+  'echo "x6525: userspace up"' \
+  'exec /bin/sh' > "$ROOT/initramfs/init"
+chmod +x "$ROOT/initramfs/init"
+(cd "$ROOT/initramfs" && find . -print0 | cpio --null -o -H newc --owner 0:0 --reproducible 2>/dev/null | gzip -9n > "$OUT/initramfs.cpio.gz")
+
+log "== collect artifacts =="
+cp arch/arm64/boot/Image "$OUT/kernel-Image"
+cp arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb "$OUT/ums9230-infinix-x6525.dtb"
+{ cd "$OUT" && sha256sum kernel-Image ums9230-infinix-x6525.dtb kernel.config initramfs.cpio.gz > SHA256SUMS; }
+log "BUILD_SUCCESS"
+ls -l "$OUT" | tee -a "$OUT/build.log"

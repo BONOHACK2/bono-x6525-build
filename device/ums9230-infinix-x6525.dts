@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Infinix Smart 8 (X6525-OP) — Unisoc Tiger T606 / UMS9230 ("qogirl6", 1H10-GO)
+ *
+ * Target tree: codeberg.org/ums9230-mainline/linux, branch `ums9230`
+ * (provides ums9230.dtsi, sc2730.dtsi, clk/pinctrl/ufs/drm-sprd SoC support).
+ *
+ * Status: PRE_BUILD / EXPERIMENTAL / NOT_BOOT_TESTED (validation pending
+ * an actual compile; see scripts/build_kernel.sh).
+ *
+ * Hardware values below come from the ACTIVE stock configuration, verified
+ * 2026-12-11 from:
+ *   - live device: ro.boot.dtbo_idx=18, getevent, /proc/modules, dumpsys
+ *   - stock firmware DTB (vendor_boot: X6525_board.dtb, sha256 c2daa946...)
+ *   - stock DTBO overlay 18 (id 0x1900, "sprd,ums9230-1h10-go",
+ *     sprd,sc-id="ums9230 X6525", sprd,board_id=<0x1900>)
+ *
+ * Values marked TODO(verify) are NOT confirmed yet (phandle-relative GPIO
+ * numbers in overlays need fixup resolution against the base DTB).
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include "ums9230.dtsi"
+#include "sc2730.dtsi"
+
+/ {
+	model = "Infinix Smart 8 (X6525)";
+	/* CONFIRMED from active overlay 18 (overrides board DTB "ums9230 1000 1000") */
+	sprd,sc-id = "ums9230 X6525";
+	compatible = "infinix,x6525", "sprd,ums9230-1h10-go", "sprd,ums9230";
+
+	aliases {
+		serial0 = &uart0;
+		serial1 = &uart1;	/* CONFIRMED: stock console is ttyS1 */
+	};
+
+	/* CONFIRMED (stock DTB): base 0x80000000, nominal 8 GiB; LK fixes the
+	 * real size (4 GiB DDR per ro.boot.ddrsize=4096M, ~3.7 GiB usable). */
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x0 0x80000000 0x2 0x0>;
+	};
+
+	chosen {
+		/* CONFIRMED: stdout-path and (adapted) bootargs basis from stock DTB.
+		 * Stock: "earlycon console=ttyS1,115200n8 loop.max_part=7 loglevel=1
+		 * init=/init root=/dev/ram0 rw swiotlb=1 dummy_hcd.num=0 ..."
+		 * For mainline first boot use the console only + loglevel=7. */
+		stdout-path = "serial1:115200n8";
+		bootargs = "earlycon console=ttyS1,115200n8 loglevel=7";
+	};
+
+	/* CONFIRMED reserved regions (stock DTB). Only the early/TEE-critical
+	 * ones are listed; copy the rest from X6525_board.dts when enabling
+	 * their consumers (modem@0x89600000+0x4900000, audio DSP, iq-mem...). */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		ddrbist_mem: ddrbist-mem@0x80000000 {
+			reg = <0x0 0x80000000 0x0 0x1000>;
+		};
+		sysdumpinfo_mem: sysdumpinfo-mem@80001000 {
+			reg = <0x0 0x80001000 0x0 0x1000>;
+		};
+		sp_ddr_mem: sp-ddr-mem@88000000 {
+			reg = <0x0 0x88000000 0x0 0x300000>;
+		};
+		audio_mem: audio-mem@94100000 {
+			reg = <0x0 0x94100000 0x0 0x300000>;
+		};
+		/* secure world: must not be touched (Trusty owns EL3/S-EL1) */
+		sml_mem: sml-mem@b0000000 {
+			reg = <0x0 0xb0000000 0x0 0x40000>;
+			no-map;
+		};
+		tos_mem: tos-mem@b0040000 {
+			reg = <0x0 0xb0040000 0x0 0x5fc0000>;
+			no-map;
+		};
+		sh_mem: sh-mem@b6000000 {
+			reg = <0x0 0xb6000000 0x0 0x100000>;
+			no-map;
+		};
+		tkv_mem: tkv-mem@b7200000 {
+			reg = <0x0 0xb7200000 0x0 0x8000>;
+			no-map;
+		};
+		cma_share: cma_share@f00000000 {
+			compatible = "shared-dma-pool";
+			reg = <0x0 0xf0000000 0x0 0x3000000>;
+			reusable;
+			linux,cma-default;
+		};
+		rebootescrow_mem: rebootescrow@0xfff70000 {
+			reg = <0x0 0xfff70000 0x0 0x10000>;
+			no-map;
+		};
+		ramoops_mem: ramoops@fff80000 {
+			compatible = "ramoops";
+			reg = <0x0 0xfff80000 0x0 0x40000>;
+			record-size = <0x8000>;
+			console-size = <0x8000>;
+			pmsg-size = <0x8000>;
+		};
+	};
+};
+
+/* Console UARTs — CONFIRMED present; ttyS1 is the stock console. */
+&uart0 {
+	status = "okay";
+};
+
+&uart1 {
+	status = "okay";
+};
+
+/* UFS storage — CONFIRMED (ufs@20200000 "sprd,ufshc" in stock DTB;
+ * ro.boot.boot_devices=...20200000.ufs; ufs-sprd_qogirl6 loaded on stock). */
+&ufs {
+	status = "okay";
+};
+
+/*
+ * Display: sprd DPU @0x31000000 + DSI @0x31100000 (stock DTB), 4-lane DSI,
+ * rgb888, phy-bit-clock 1008000 (0xf6180). Panel IC = OmniVision TD4160.
+ *
+ * Two TD4160 vendor variants exist in overlay 18 (TXD and HX) plus FT8057S.
+ * Which physical variant is installed is NOT yet determined (no boot prop;
+ * runtime panel-ID read). Both timings are recorded; a driver must handle
+ * both. Panel rails on this board are PMIC-EIC switched (like S681LN).
+ *
+ * TODO(NEW_DRIVER): panel-omnivision-td4160 driver (template:
+ * panel-novatek-nt37705.c from s681ln-mainline). Init byte sequences are in
+ * the stock overlay (sprd,initial-command) — port, don't invent timings.
+ */
+&dsi {
+	status = "disabled";	/* TODO: enable with TD4160 panel driver */
+
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	panel_td4160_txd: panel@0 {
+		/* vendor: TXD; native-mode -> timing0 */
+		compatible = "omnivision,td4160-txd";	/* TODO(NEW_DRIVER) */
+		reg = <0>;
+		sprd,phy-bit-clock = <1008000>;		/* 0xf6180 CONFIRMED */
+		/* TODO(verify): reset/supply GPIOs + rails from stock DTB reads
+		 * (reset-on-sequence <1 5 0 5 1 20> CONFIRMED) */
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&dsi_out>;
+			};
+		};
+	};
+};
+
+&dsi_out {
+	remote-endpoint = <&panel_in>;
+};
+
+/*
+ * TD4160 timings (CONFIRMED from overlay 18, for the future panel driver):
+ *   TXD timing0: clock 0x927c000 (153 MHz), 720x1612,
+ *                hback 0x51 hfront 0x9b vback 0x1e vfront 0x3fc
+ *   HX  timing0: clock 0x927c000, 720x1612,
+ *                hback 0x50 hfront 0x9b vback 0x20 vfront 0x3fc
+ *   (both: hsync-len 4, vsync-len 4)
+ */
+
+/*
+ * Touchscreen: ONE adaptive node, two silicon options sharing GPIOs.
+ * Live input device name is "omnivision_tcm_touch" =>
+ *   OmniVision TCM = the ACTIVE controller on this physical unit.
+ * FocalTech props in the same node are a fallback personality (inactive).
+ * Chipone strings exist only in other overlays (inactive alternatives).
+ *
+ * TODO(NEW_DRIVER): adaptive-touchscreen / omnivision TCM-over-SPI driver.
+ * spi-max-frequency 0x927c00 (9.6 MHz) CONFIRMED; max-touch-number 5.
+ * TODO(verify): reset/irq GPIO phandles are fixup-relative in the overlay
+ * (reset offset 0x91, irq offset 0x10) — resolve against base DTB first.
+ */
+/* (node intentionally omitted until driver exists; see overlay_18_active.dts
+ *  fragment@28 transsion-touchscreen@0 for the full property set) */
+
+/*
+ * Camera: SPRD ISP, 3 physical sensors CONFIRMED by live dumpsys + overlay 18:
+ *   sensor-main@20   (back,  i2c 0x20, reset off 0x2c, pwrdown off 0x2e, phyid 2)
+ *   sensor-sub@5a    (front, i2c 0x5a, reset off 0x29, pwrdown off 0x28)
+ *   sensor-main2@20  (back2, i2c 0x20, fakeserial off 0x7e, phyid 3)
+ * Sensor IC models are NOT in the DT (SPRD HAL selects by ID) => UNKNOWN.
+ * flash-ic@63: sprd,flash-aw36515 (reg 0x63, idx 4) +
+ *              flash_ic_ocp81375@64 (reg 0x64, torch-en off 0x89)
+ * TODO(NEW_DRIVER): SPRD ISP V4L2/libcamera — no mainline reference. DEFER.
+ */
+
+/*
+ * WiFi/BT/GNSS: Unisoc WCN "integrate_marlin" (SC2355 family CONFIRMED by
+ * module config SC2355_WLAN=y; live: wcn_bsp + sprd_wlan_combo loaded).
+ * Nodes: cpwcn-btwf@0x87000000 (+0x200000), cpwcn-gnss@0x87600000 (+0x180000),
+ *        sc2355-sipc-wifi@0x87380000 (+0x280000); merlion-en 0x76, rst 0x75,
+ *        xtal-sel 0xad (overlay-relative, verify).
+ * TODO(NEW_DRIVER): sc2355 mainline driver. DEFER for baseline.
+ */
+
+/*
+ * Audio: codec SC2730 (+UMP518, FS1599), PA AW87xxx/UCP1301, DSP.
+ * TODO(DRIVER_MODIFICATION): sprd ASOC machine + codec routing. DEFER.
+ */
+
+/*
+ * Power: PMIC SC2730 (CONFIRMED in sc2730.dtsi) + UMP518.
+ * Charger CONFIRMED active = SC76930 (overlay18 fragment@12 sc76930@6A) —
+ * AW32257 from kernel config is NOT the board charger node. Fuel gauge
+ * sc27xx (CONFIG_FUEL_GAUGE_SC27XX). Fast-charge/PD/bc1p2 in sc2730.dtsi.
+ * TODO: enable charger-manager nodes in stage 3.
+ */
+
+/*
+ * Sensors: accel Silan sc7a20e, gyro Vgyr, light/prox ls9801 (all live via
+ * dumpsys sensorservice). IIO drivers likely reusable.
+ * TODO(DTS_ADAPTATION): i2c addresses/interrupts from stock DTB sensor nodes.
+ */
+
+/*
+ * USB: musb @0x64900000 (sprd,qogirl6-musb) + SC2730 Type-C@0x380.
+ * TODO(verify): copy S681LN musb/otg/hsphy/usbpinmux blocks after checking
+ * X6525 usbmux (ro.boot.usbmux=0x0 here vs S681LN 0xf!) — DO NOT copy blindly.
+ */
