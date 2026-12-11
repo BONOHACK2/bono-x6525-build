@@ -1,0 +1,43 @@
+name: bono-x6525-dtb-check
+# Fast DTS validation only: sparse-clone just the dirs needed to compile the
+# DTB, run defconfig + dtb target, dtc round-trip. Target < ~3 minutes.
+on:
+  workflow_dispatch:
+jobs:
+  dtb:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler git python3
+      - name: Sparse-clone pinned kernel (dts-relevant dirs only)
+        run: |
+          git clone --depth 1 --filter=blob:none --no-checkout --branch ums9230 \
+            https://codeberg.org/ums9230-mainline/linux.git linux
+          cd linux
+          git fetch --depth 1 origin 4a5b97b821b846f9a25a99a4fdcb3040fd910965
+          git checkout -q 4a5b97b821b846f9a25a99a4fdcb3040fd910965
+          git sparse-checkout set arch/arm64 include scripts
+          git checkout 4a5b97b821b846f9a25a99a4fdcb3040fd910965
+      - name: Integrate DTS + build DTB only
+        run: |
+          cp device/ums9230-infinix-x6525.dts linux/arch/arm64/boot/dts/sprd/
+          cd linux
+          grep -q 'ums9230-infinix-x6525.dtb' arch/arm64/boot/dts/sprd/Makefile || \
+            sed -i 's|ums9230-reeder-s19mps.dtb.*|&\n\t\tums9230-infinix-x6525.dtb\t\\|' \
+              arch/arm64/boot/dts/sprd/Makefile
+          export ARCH=arm64
+          make defconfig
+          make sprd/ums9230-infinix-x6525.dtb
+          dtc -I dtb -O dts arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb -o /dev/null && echo "DTB_VALID"
+          sha256sum arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb
+      - name: Upload DTB
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bono-x6525-dtb-only
+          path: linux/arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb
+          if-no-files-found: ignore

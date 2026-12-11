@@ -8,13 +8,24 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+      - name: Cache kernel ccache (speeds rebuilds)
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-ums9230-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ums9230-${{ runner.os }}-
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential bc bison flex libssl-dev \
             libelf-dev device-tree-compiler cpio gzip busybox-static git
       - name: Build kernel + DTB + initramfs
-        run: bash scripts/build_kernel.sh
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/.ccache
+        run: |
+          if command -v ccache >/dev/null; then export PATH="/usr/lib/ccache:$PATH"; fi
+          bash scripts/build_kernel.sh
       - name: Upload artifacts (kernel, DTB, initramfs, config, checksums, logs)
         if: always()
         uses: actions/upload-artifact@v4
