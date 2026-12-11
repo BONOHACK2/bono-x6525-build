@@ -83,12 +83,32 @@ log "== minimal busybox initramfs (diagnostics) =="
 mkdir -p "$ROOT/initramfs/bin" "$ROOT/initramfs/proc" "$ROOT/initramfs/sys" "$ROOT/initramfs/dev"
 cp /bin/busybox "$ROOT/initramfs/bin/" 2>/dev/null || cp "$(command -v busybox)" "$ROOT/initramfs/bin/"
 for a in sh mount cat ln; do ln -sf busybox "$ROOT/initramfs/bin/$a"; done
-printf '%s\n' '#!/bin/sh' \
-  '/bin/mount -t proc proc /proc' \
-  '/bin/mount -t sysfs sys /sys' \
-  '/bin/mount -t devtmpfs dev /dev' \
-  'echo "x6525: userspace up"' \
-  'exec /bin/sh' > "$ROOT/initramfs/init"
+cat > "$ROOT/initramfs/init" <<'INITEOF'
+#!/bin/sh
+/bin/mount -t proc proc /proc
+/bin/mount -t sysfs sys /sys
+/bin/mount -t devtmpfs dev /dev
+echo "x6525: userspace up"
+# USB diagnostic gadget (configfs ACM serial -> /dev/ttyGS0 on host)
+/bin/mount -t configfs none /sys/kernel/config 2>/dev/null
+cd /sys/kernel/config/usb_gadget 2>/dev/null && {
+  mkdir -p g1 && cd g1
+  echo 0x0525 > idVendor; echo 0xa4a7 > idProduct
+  mkdir -p strings/0x409
+  echo "BONO-X6525" > strings/0x409/serialnumber
+  echo "BONO" > strings/0x409/manufacturer
+  echo "X6525 diag" > strings/0x409/product
+  mkdir -p configs/c.1/strings/0x409
+  echo "diag" > configs/c.1/strings/0x409/configuration
+  mkdir -p functions/acm.usb0
+  ln -s functions/acm.usb0 configs/c.1/ 2>/dev/null
+  for u in /sys/class/udc/*; do echo "$(basename "$u")" > UDC 2>/dev/null && break; done
+}
+if [ -e /dev/ttyGS0 ]; then
+  setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1' &
+fi
+exec /bin/sh
+INITEOF
 chmod +x "$ROOT/initramfs/init"
 (cd "$ROOT/initramfs" && find . -print0 | cpio --null -o -H newc --owner 0:0 --reproducible 2>/dev/null | gzip -9n > "$OUT/initramfs.cpio.gz")
 

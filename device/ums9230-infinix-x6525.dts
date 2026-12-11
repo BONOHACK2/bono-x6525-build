@@ -23,6 +23,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/usb/pd.h>
 #include "ums9230.dtsi"
 #include "sc2730.dtsi"
 
@@ -244,3 +245,52 @@
  * TODO(verify): copy S681LN musb/otg/hsphy/usbpinmux blocks after checking
  * X6525 usbmux (ro.boot.usbmux=0x0 here vs S681LN 0xf!) — DO NOT copy blindly.
  */
+
+/*
+ * USB: musb @0x64900000 (sprd,qogirl6-musb) + SC2730 Type-C (pmic_typec_pd).
+ * Pattern follows mainline reeder-s19mps (same SoC): hsphy + otg role switch
+ * + usb-c-connector. X6525 ro.boot.usbmux=0x0 (LK configures mux; S681LN
+ * needed a custom usbpinmux driver + mux 0xf - do NOT copy that value).
+ * Diagnostic purpose: configfs ACM gadget serial (/dev/ttyGS0) from
+ * initramfs for first-boot observability without extra hardware.
+ * Status: COMPILE_VALIDATION_PENDING / HARDWARE_TEST_PENDING (udc attach
+ * unproven on mainline UMS9230 musb; S681LN reports "udc not attached").
+ */
+&hsphy {
+	phy-supply = <&vddusb33>;
+	status = "okay";
+};
+
+&usb {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+	status = "okay";
+
+	port {
+		usb_hs_ep: endpoint {
+			remote-endpoint = <&tcpc_hs_ep>;
+		};
+	};
+};
+
+&pmic_typec_pd {
+	status = "okay";
+
+	connector {
+		compatible = "usb-c-connector";
+		label = "USB-C";
+		data-role = "dual";
+		power-role = "dual";
+		try-power-role = "sink";
+		source-pdos = <PDO_FIXED(5000, 1200, PDO_FIXED_USB_COMM)>;
+		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)>;
+		op-sink-microwatt = <10000000>;
+
+		port {
+			tcpc_hs_ep: endpoint {
+				remote-endpoint = <&usb_hs_ep>;
+			};
+		};
+	};
+};
