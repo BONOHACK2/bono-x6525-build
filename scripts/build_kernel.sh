@@ -49,7 +49,7 @@ cp .config "$OUT/kernel.config"
 
 log "== build DTB + Image =="
 touch arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dts
-make -j"$(nproc)" Image arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb >>"$OUT/build.log" 2>&1
+make -j"$(nproc)" Image sprd/ums9230-infinix-x6525.dtb >>"$OUT/build.log" 2>&1
 
 log "== dtb validation (dtc round-trip) =="
 dtc -I dtb -O dts arch/arm64/boot/dts/sprd/ums9230-infinix-x6525.dtb -o /dev/null >>"$OUT/build.log" 2>&1 \
