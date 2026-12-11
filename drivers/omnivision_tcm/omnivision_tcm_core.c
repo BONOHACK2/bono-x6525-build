@@ -4633,11 +4633,21 @@ static int __init ovt_tcm_module_init(void)
 
 	printk("omnivision ovt_tcm_module_init start match %s\n",lcd_name);
 	retval += device_module_init();
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_DIAGNOSTICS
 	retval += diag_module_init();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_RECOVERY
 	retval += recovery_module_init();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_REFLASH
 	retval += reflash_module_init();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_TESTING
 	retval += testing_module_init();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_ZEROFLASH
 	retval += zeroflash_module_init();
+#endif
 	retval += ovt_tcm_bus_init();
 	if (retval < 0)
 		return retval;
@@ -4651,11 +4661,21 @@ static void __exit ovt_tcm_module_exit(void)
 
 	ovt_tcm_bus_exit();
 	device_module_exit();
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_DIAGNOSTICS
 	diag_module_exit();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_RECOVERY
 	recovery_module_exit();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_REFLASH
 	reflash_module_exit();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_TESTING
 	testing_module_exit();
+#endif
+#ifdef CONFIG_TOUCHSCREEN_OMNIVISION_TCM_ZEROFLASH
 	zeroflash_module_exit();
+#endif
 
 	return;
 }
