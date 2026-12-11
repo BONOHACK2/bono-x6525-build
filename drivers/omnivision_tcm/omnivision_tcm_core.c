@@ -4614,12 +4614,10 @@ static int __init ovt_tcm_module_init(void)
 {
 	int retval = 0;
 	retval = get_bootargs(lcd_name, "lcd_name");
-	if ( (!retval) && ((!strstr(lcd_name, LCD_NAME_NEW))&&(!strstr(lcd_name, LCD_NAME_OLD))
-	&&(!strstr(lcd_name, LCD_NAME_LIMU))&&(!strstr(lcd_name, LCD_NAME_td4160b))) )
-	{
-		printk("%s: match %s fail,return\n",__func__,lcd_name);
-		return 0;
-	}
+	/* mainline compat: X6525 lcd_name (lcd_td4160_txd/hx_..._x6525) does not
+	 * match the CW panel names above. Do not bail: g_firmware_version stays
+	 * 0 (default) and touch reporting proceeds with on-device firmware;
+	 * version only affects HWID string and reflash file selection. */
 
 	if (strstr(lcd_name, LCD_NAME_OLD)) {
 		g_firmware_version = 0;
