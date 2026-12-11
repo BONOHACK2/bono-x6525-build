@@ -222,7 +222,11 @@ static int ovt_tcm_suspend(struct device *dev);
 static int ovt_tcm_resume(struct device *dev);
 
 extern struct touch_panel tp_interface;
-extern void get_hardware_info_data(enum hardware_id id, const void *data);
+void get_hardware_info_data(enum hardware_id id, const void *data)
+{
+	/* mainline stub: Android hardware_info not available */
+	(void)id; (void)data;
+}
 static char firmware_version[18] = {'H','U','L','K','_','C','W','_','B','8','_','T','D'};
 int g_firmware_version = 0; //0old,1new,2limu,3td4160B
 EXPORT_SYMBOL(g_firmware_version);

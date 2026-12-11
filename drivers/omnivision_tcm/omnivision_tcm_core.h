@@ -47,7 +47,9 @@
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
 	#include <linux/sched/signal.h>
 #endif
-#include <linux/hardware_info.h>
+/* mainline compat: Android hardware_info stub */
+enum hardware_id { HWID_CTP_DRIVER = 0, HWID_CTP_FW_INFO };
+void get_hardware_info_data(enum hardware_id id, const void *data);
 #define I2C_MODULE_NAME "omniVision_tcm_i2c"
 #define SPI_MODULE_NAME "omnivision_tcm_spi"
 
