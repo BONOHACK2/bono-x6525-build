@@ -1,6 +1,6 @@
 name: bono-x6525-dtb-check
-# Fast DTS validation only: sparse-clone just the dirs needed to compile the
-# DTB, run defconfig + dtb target, dtc round-trip. Target < ~3 minutes.
+# Fast DTS validation only: blob:none clone + defconfig + dtb target +
+# dtc round-trip. Skips the multi-minute kernel Image build. Target < ~5 min.
 on:
   workflow_dispatch:
 jobs:
@@ -13,15 +13,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y device-tree-compiler git python3
-      - name: Sparse-clone pinned kernel (dts-relevant dirs only)
+      - name: Clone pinned kernel (blob:none, full checkout for kconfig)
         run: |
-          git clone --depth 1 --filter=blob:none --no-checkout --branch ums9230 \
+          git clone --depth 1 --filter=blob:none --branch ums9230 \
             https://codeberg.org/ums9230-mainline/linux.git linux
           cd linux
           git fetch --depth 1 origin 4a5b97b821b846f9a25a99a4fdcb3040fd910965
           git checkout -q 4a5b97b821b846f9a25a99a4fdcb3040fd910965
-          git sparse-checkout set arch/arm64 include scripts
-          git checkout 4a5b97b821b846f9a25a99a4fdcb3040fd910965
       - name: Integrate DTS + build DTB only
         run: |
           cp device/ums9230-infinix-x6525.dts linux/arch/arm64/boot/dts/sprd/
