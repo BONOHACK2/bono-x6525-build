@@ -28,6 +28,7 @@
  * DOLLARS.
  */
 
+#include <linux/of.h>
 #include <linux/gpio.h>
 #include <linux/kthread.h>
 #include <linux/interrupt.h>
@@ -3850,61 +3851,9 @@ static int ovt_tcm_early_suspend(struct device *dev)
 static int ovt_tcm_fb_notifier_cb(struct notifier_block *nb,
 		unsigned long action, void *data)
 {
-	int retval;
-	int *transition;
-	struct drm_panel_notifier *evdata = data;
-	struct ovt_tcm_hcd *tcm_hcd =
-			container_of(nb, struct ovt_tcm_hcd, fb_notifier);
-
-	if (!evdata)
-		return 0;
-	retval = 0;
-
-	transition = (int *)evdata->data;
-
-	if (evdata && evdata->data && tcm_hcd) {
-		transition = evdata->data;
-
-		if (atomic_read(&tcm_hcd->firmware_flashing) &&
-				*transition == DRM_PANEL_BLANK_POWERDOWN) {
-
-			retval = wait_event_interruptible_timeout(
-				tcm_hcd->reflash_wq,
-				!atomic_read(&tcm_hcd->firmware_flashing),
-				msecs_to_jiffies(RESPONSE_TIMEOUT_MS)
-				);
-			if (retval == 0) {
-				LOGE(tcm_hcd->pdev->dev.parent,
-						"Timed out waiting for completion of flashing firmware\n");
-				atomic_set(&tcm_hcd->firmware_flashing, 0);
-				return -EIO;
-			} else {
-				retval = 0;
-			}
-		}
-
-		if (action == DRM_PANEL_EARLY_EVENT_BLANK &&
-				*transition == DRM_PANEL_BLANK_POWERDOWN)
-			retval = ovt_tcm_early_suspend(&tcm_hcd->pdev->dev);
-		else if (action == DRM_PANEL_EVENT_BLANK) {
-			if (*transition == DRM_PANEL_BLANK_POWERDOWN) {
-				retval = ovt_tcm_suspend(&tcm_hcd->pdev->dev);
-				tcm_hcd->fb_ready = 0;
-			} else if (*transition == DRM_PANEL_BLANK_UNBLANK) {
-#ifndef RESUME_EARLY_UNBLANK
-				retval = ovt_tcm_resume(&tcm_hcd->pdev->dev);
-				tcm_hcd->fb_ready++;
-#endif
-			}
-		} else if (action == DRM_PANEL_EARLY_EVENT_BLANK &&
-				*transition == DRM_PANEL_BLANK_UNBLANK) {
-#ifdef RESUME_EARLY_UNBLANK
-				retval = ovt_tcm_resume(&tcm_hcd->pdev->dev);
-				tcm_hcd->fb_ready++;
-#endif
-		}
-	}
-
+	/* mainline compat: drm_panel_notifier API removed in modern DRM.
+	 * Touch blank handling via panel notifier is deferred; PM suspend
+	 * hooks in this driver remain in place. */
 	return 0;
 }
 #elif CONFIG_FB
@@ -4361,8 +4310,7 @@ static int ovt_tcm_probe(struct platform_device *pdev)
 #ifdef CONFIG_DRM
 	tcm_hcd->fb_notifier.notifier_call = ovt_tcm_fb_notifier_cb;
 	if (active_panel) {
-		retval = drm_panel_notifier_register(active_panel,
-				&tcm_hcd->fb_notifier);
+		retval = 0; /* mainline compat: drm_panel_notifier removed */
 		if (retval < 0) {
 			LOGE(tcm_hcd->pdev->dev.parent,
 					"%s: Failed to register drm  notifier client\n",
@@ -4477,8 +4425,7 @@ err_create_run_kthread:
 #endif
 #ifdef CONFIG_DRM
 	if (active_panel)
-		drm_panel_notifier_unregister(active_panel,
-				&tcm_hcd->fb_notifier);
+		/* mainline compat: drm_panel_notifier removed */
 #elif CONFIG_FB
 	fb_unregister_client(&tcm_hcd->fb_notifier);
 #endif
@@ -4531,7 +4478,7 @@ err_alloc_mem:
 	return retval;
 }
 
-static int ovt_tcm_remove(struct platform_device *pdev)
+static void ovt_tcm_remove(struct platform_device *pdev)
 {
 	int idx;
 	struct ovt_tcm_module_handler *mod_handler;
@@ -4594,8 +4541,7 @@ static int ovt_tcm_remove(struct platform_device *pdev)
 
 #ifdef CONFIG_DRM
 	if (active_panel)
-		drm_panel_notifier_unregister(active_panel,
-				&tcm_hcd->fb_notifier);
+		/* mainline compat: drm_panel_notifier removed */
 #elif CONFIG_FB
 	fb_unregister_client(&tcm_hcd->fb_notifier);
 #endif
