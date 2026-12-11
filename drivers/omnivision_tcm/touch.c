@@ -46,7 +46,7 @@ EXPORT_SYMBOL(tp_headset_status_switch);
 
 
 /* xiazhiping@BSP.TP.Function, 2023/11/27, add for Hulk K */
-static char *get_project_name()
+static char *get_project_name(void)
 {
 	struct device_node *cmdline_node;
 	const char *cmd_line = 0;
