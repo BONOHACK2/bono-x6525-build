@@ -4581,15 +4581,11 @@ static void ovt_tcm_remove(struct platform_device *pdev)
 	RELEASE_BUFFER(tcm_hcd->in);
 
 	kfree(tcm_hcd);
-
-	return 0;
 }
 
 static void ovt_tcm_shutdown(struct platform_device *pdev)
 {
-	int retval;
-
-	retval = ovt_tcm_remove(pdev);
+	ovt_tcm_remove(pdev);
 }
 
 #ifdef CONFIG_PM
