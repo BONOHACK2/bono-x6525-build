@@ -51,5 +51,7 @@ interface AiProvider {
     fun listeningGlide(): Float = listeningGlide(System.currentTimeMillis())
     fun showExpression(name: String) = showExpression(name, MOVE_MS[name] ?: EXPRESSION_MS)
     fun start() = start(null, false, true)
+    fun start(greet: String?) = start(greet, false, true)
+    fun start(fromWakeWord: Boolean, fastEar: Boolean) = start(null, fromWakeWord, fastEar)
     fun stop() = stop(TAP_HINT)
 }
