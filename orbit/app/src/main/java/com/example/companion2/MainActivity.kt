@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
         val workspace = Workspace(applicationContext, settings).also { it.ensure() }
         val memoryDb = MemoryDb(applicationContext).also { it.importLegacyNotes(settings.memoryNotes()) }
         val contextMgr = ContextManager(workspace, settings)
+        val scheduler = Scheduler(workspace, settings)
         val agent = AgentCore(workspace, settings).also { it.init() }
         gemini = if (settings.provider == "gemini") {
             GeminiLive(
@@ -195,8 +196,11 @@ class MainActivity : ComponentActivity() {
                 it.agent = agent
                 it.memoryDb = memoryDb
                 it.contextManager = contextMgr
+                it.scheduler = scheduler
             }
         }
+        scheduler.start(agent) { text -> gemini.tell("(A scheduled thing is due: )") }
+        scheduler.armAlarm(this)
         cameraExecutor = Executors.newSingleThreadExecutor()
 
         // Watches the phone's temperature (checked below)

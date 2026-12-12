@@ -129,6 +129,9 @@ class Settings(context: Context) {
     var dailyTokenBudget by text("dailyTokenBudget", "0")       // 0 = off; enforced before agent tasks
     var tokensToday by text("tokensToday", "0")                 // input+output tokens today
     var tokensTodayDate by text("tokensTodayDate", "")          // yyyy-MM-dd of tokensToday
+    var cronZone by text("cronZone", "Africa/Casablanca")     // schedule timezone
+    var heartbeatOn by switch("heartbeatOn", false)           // periodic cheap checks
+    var heartbeatMinutes by number("heartbeatMinutes", 30f)   // heartbeat interval
     var voice by text("voice", "Puck")
     var personality by text("personality", DEFAULT_PERSONALITY)
     var companionName by text("companionName", "Orbit")  // what it's called

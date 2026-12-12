@@ -13,6 +13,7 @@
          Android only allows that with "Display over other apps", which Orbit asks for then. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <!-- Bluetooth, to talk to the neck (only asked for when you turn the neck on).
          Android 12 and later: find and connect to nearby devices, never used for location. -->
@@ -98,6 +99,9 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
+        <receiver
+            android:name=".CronReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>
