@@ -35,7 +35,7 @@ class ContextManager(private val workspace: Workspace, private val settings: Set
     fun history(): List<JSONObject> {
         val dir = File(workspace.dir, "memory/compactions")
         if (!dir.exists()) return emptyList()
-        return dir.listFiles { f -> f.extension == "json" }
+        return dir.listFiles()?.filter { it.extension == "json" }
             ?.mapNotNull { try { JSONObject(it.readText()) } catch (e: Exception) { null } }
             ?.sortedByDescending { it.optString("at") } ?: emptyList()
     }
@@ -53,8 +53,10 @@ class ContextManager(private val workspace: Workspace, private val settings: Set
             append("## Conversation summary (auto-compacted)\n")
             append("- Session span: ${lines.size} lines\n")
             if (head.isNotBlank()) append("\n### Opening\n$head\n")
-            if (userLines.isNotEmpty()) append("\n### Key things the owner said\n") +
+            if (userLines.isNotEmpty()) {
+                append("\n### Key things the owner said\n")
                 userLines.forEach { append("- ").append(it.removePrefix("Them:").trim()).append("\n") }
+            }
             if (tail.isNotBlank()) append("\n### Recent tail\n$tail\n")
         }
     }
@@ -87,7 +89,7 @@ class ContextManager(private val workspace: Workspace, private val settings: Set
 
     fun latestSummary(maxChars: Int = 2000): String {
         val dir = File(workspace.dir, "memory/compactions")
-        val latest = dir.listFiles { f -> f.extension == "md" }?.maxByOrNull { it.name() } ?: return ""
+        val latest = dir.listFiles()?.filter { it.extension == "md" }?.maxByOrNull { it.name } ?: return ""
         return try { latest.readText().take(maxChars) } catch (e: Exception) { "" }
     }
 
