@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
         // Created before the provider so instructions/tools can use it.
         val workspace = Workspace(applicationContext, settings).also { it.ensure() }
         val memoryDb = MemoryDb(applicationContext).also { it.importLegacyNotes(settings.memoryNotes()) }
+        val contextMgr = ContextManager(workspace, settings)
         val agent = AgentCore(workspace, settings).also { it.init() }
         gemini = if (settings.provider == "gemini") {
             GeminiLive(
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
                 it.workspace = workspace
                 it.agent = agent
                 it.memoryDb = memoryDb
+                it.contextManager = contextMgr
             }
         }
         cameraExecutor = Executors.newSingleThreadExecutor()

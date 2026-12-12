@@ -124,6 +124,7 @@ class Settings(context: Context) {
     var openaiVoice by text("openaiVoice", "marin")   // Realtime voice name
     var openaiTokensIn by text("openaiTokensIn", "0")   // lifetime input tokens (Realtime+Responses)
     var openaiTokensOut by text("openaiTokensOut", "0") // lifetime output tokens
+    var contextBudgetTokens by text("contextBudgetTokens", "24000") // compaction budget (estimated tokens)
     var voice by text("voice", "Puck")
     var personality by text("personality", DEFAULT_PERSONALITY)
     var companionName by text("companionName", "Orbit")  // what it's called

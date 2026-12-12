@@ -63,6 +63,8 @@ class OpenAIRealtime(
     @Volatile private var responseActive = false
     @Volatile private var currentItemId = ""
     @Volatile private var playedSamples = 0L
+    @Volatile private var sessionTokens = 0L
+    @Volatile private var compactRunning = false
     private val partialUser = StringBuilder()
     private val partialAssistant = StringBuilder()
 
@@ -90,6 +92,7 @@ class OpenAIRealtime(
     @Volatile var agent: AgentCore? = null
     @Volatile var workspace: Workspace? = null
     @Volatile var memoryDb: MemoryDb? = null
+    @Volatile var contextManager: ContextManager? = null
 
     override fun tell(text: String): Boolean {
         val ws = socket ?: return false
@@ -439,6 +442,21 @@ class OpenAIRealtime(
                 if (usage != null) {
                     settings.openaiTokensIn = ((settings.openaiTokensIn.toLongOrNull() ?: 0) + usage.optLong("input_tokens")).toString()
                     settings.openaiTokensOut = ((settings.openaiTokensOut.toLongOrNull() ?: 0) + usage.optLong("output_tokens")).toString()
+                    // Auto-compaction check: cumulative session tokens vs budget.
+                    sessionTokens += usage.optLong("total_tokens", usage.optLong("input_tokens") + usage.optLong("output_tokens"))
+                    val cm = contextManager
+                    if (cm != null && !compactRunning && cm.shouldCompact(sessionTokens.toInt())) {
+                        compactRunning = true
+                        thread(name = "auto-compact") {
+                            try {
+                                val tr = synchronized(transcript) { transcript.toString() }
+                                cm.compact(tr, "auto threshold")
+                                synchronized(transcript) { transcript.setLength(0); transcriptSpeaker = "" }
+                                sessionTokens = 0
+                            } catch (e: Exception) { Log.w("Orbit", "auto-compact failed", e) }
+                            compactRunning = false
+                        }
+                    }
                 }
             }
             "error" -> {
@@ -659,6 +677,21 @@ class OpenAIRealtime(
                     workspace?.appendTodayMemory(note)
                 }
                 functionOutput(ws, callId, "ok", resume = false)
+            }
+            "context_status" -> {
+                val cm = contextManager
+                val tr = synchronized(transcript) { transcript.toString() }
+                functionOutput(ws, callId, cm?.statusText(tr) ?: "Context manager isn't available right now.", resume = false)
+            }
+            "context_compact" -> {
+                val cm = contextManager
+                if (cm == null) functionOutput(ws, callId, "Context manager isn't available right now.")
+                else thread(name = "compact") {
+                    val tr = synchronized(transcript) { transcript.toString() }
+                    val rec = cm.compact(tr, "manual voice command")
+                    synchronized(transcript) { transcript.setLength(0); transcriptSpeaker = "" }
+                    if (socket == ws) functionOutput(ws, callId, "Compacted. Kept the important parts; earlier detail is summarized for future sessions. (${rec.optInt("estTokensBefore")} tokens before, ${rec.optInt("summaryChars")} chars kept.)")
+                }
             }
             "memory_search" -> {
                 val hits = memoryDb?.search(args.optString("query"), 8).orEmpty()
@@ -930,6 +963,9 @@ class OpenAIRealtime(
             }
         }
         workspace?.contextForInstructions()?.takeIf { it.isNotBlank() }?.let { append(it) }
+        contextManager?.latestSummary()?.takeIf { it.isNotBlank() }?.let {
+            append("\n\n## Summary of earlier conversations (compacted)\n$it")
+        }
         val extra = extraContext()
         if (extra.isNotBlank()) append("\n\n$extra")
         if (settings.innerLifeOn) {
@@ -1046,6 +1082,8 @@ class OpenAIRealtime(
         f1("agent_task_start", "Start a background agent task for multi-step work (research, comparisons, long investigations). It keeps running while we talk; check with agent_task_status.", "objective", "string", "What to work on, in one sentence.")
         f1("agent_task_status", "Report the real state of agent tasks (running, done, failed) when the person asks what you're doing or for a task result.", "id", "string", "Task id prefix, or empty for the latest.")
         f1("agent_task_cancel", "Cancel a running agent task when asked.", "id", "string", "Task id, or empty for the latest running one.")
+        cmd("context_status", "Report actual context usage (estimated tokens, budget, compactions) when asked.")
+        cmd("context_compact", "Compact/summarize the conversation context when the person asks ('Compact your context', 'clear your memory of this chat'). Keeps a durable summary for future sessions.")
         f1("memory_search", "Search long-term memory for facts/preferences relevant to what the person is asking. Use before answering questions about what you remember.", "query", "string", "Words to search for.")
         f1("memory_get", "Get one memory by its short id (from memory_search/memory_list), with provenance.", "id", "string", "Memory id prefix.")
         f1("memory_list", "List recent memories, optionally filtered by kind (fact, preference, episodic, task, procedural).", "kind", "string", "Kind filter, or empty for all.")
