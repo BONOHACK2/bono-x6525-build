@@ -157,7 +157,7 @@ class SkillRegistry(
     fun rollback(name: String): String {
         val s = find(name) ?: return "No skill '$name'."
         val trash = File(skillsDir(), ".trash")
-        val prev = trash.listFiles()?.filter { it.name.startsWith("${s.name}-") }?.maxByOrNull { it.name() }
+        val prev = trash.listFiles()?.filter { it.name.startsWith("${s.name}-") }?.maxByOrNull { it.name }
             ?: return "No previous version of ${s.name} in trash to roll back to."
         val aside = File(trash, "${s.name}-rolledback-${System.currentTimeMillis()}")
         s.dir.renameTo(aside)
