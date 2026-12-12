@@ -14,9 +14,19 @@ android {
         versionName '0.4-agent-v1'
     }
 
+    signingConfigs {
+        debug {
+            storeFile file('../ci-keys/debug.keystore')
+            storePassword 'bono-debug'
+            keyAlias 'bono-debug'
+            keyPassword 'bono-debug'
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
+            signingConfig signingConfigs.debug
         }
         release {
             minifyEnabled false
