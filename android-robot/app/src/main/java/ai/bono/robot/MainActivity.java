@@ -196,7 +196,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     // ---------- JS bridge (minimal, no credentials/device access) ----------
     class Bridge {
         @JavascriptInterface public void userTap() {
-            ui.post(() -> { if (tts != null && speaking) { tts.stop(); setState("idle"); } });
+            ui.post(() -> { if (speaking) { stopSpeech(); currentState = "idle"; setState("idle"); js("window.BONO_LEVEL&&BONO_LEVEL(0)"); } });
         }
         @JavascriptInterface public void onGameEvent(String json) {
             ui.post(() -> {
@@ -260,9 +260,21 @@ public class MainActivity extends Activity implements SensorEventListener {
         });
     }
 
+    private android.media.MediaPlayer mediaPlayer;
+
     private void speakAndCaption(String text) {
         setCaption(text);
-        if (tts == null) return;
+        String endpoint = prefs.getString("endpoint", "").trim();
+        String apiKey = prefs.getString("api_key", "").trim();
+        if (!endpoint.isEmpty() && !apiKey.isEmpty()) {
+            speakCloud(text, endpoint, apiKey);
+        } else {
+            speakLocal(text);
+        }
+    }
+
+    private void speakLocal(String text) {
+        if (tts == null) { animateSpeakingLevel(text.length()); return; }
         boolean arabic = false;
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
@@ -271,6 +283,73 @@ public class MainActivity extends Activity implements SensorEventListener {
         try { tts.setLanguage(arabic ? Locale.forLanguageTag("ar") : Locale.US); } catch (Exception ignored) {}
         tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bono-utt-" + System.currentTimeMillis());
         animateSpeakingLevel(text.length());
+    }
+
+    /** Natural cloud voice via OpenAI audio/speech (same provider key).
+     *  Voice selectable in Parent settings (pref "voice", default alloy).
+     *  Falls back to local TTS only if the cloud call fails. */
+    private void speakCloud(String text, String endpoint, String apiKey) {
+        currentState = "speaking"; setState("speaking");
+        animateSpeakingLevel(text.length());
+        final String voice = prefs.getString("voice", "alloy").trim();
+        new Thread(() -> {
+            try {
+                String base = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
+                String urlStr = base.endsWith("/v1") ? base + "/audio/speech" : base + "/v1/audio/speech";
+                if (urlStr.contains("/chat/completions")) {
+                    urlStr = urlStr.replace("/chat/completions", "/audio/speech");
+                }
+                JSONObject body = new JSONObject();
+                body.put("model", "gpt-4o-mini-tts");
+                body.put("voice", voice.isEmpty() ? "alloy" : voice);
+                body.put("input", text.length() > 900 ? text.substring(0, 900) : text);
+                body.put("response_format", "mp3");
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                conn.setDoOutput(true);
+                try (OutputStream os = conn.getOutputStream()) { os.write(body.toString().getBytes("UTF-8")); }
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+                java.io.File f = new java.io.File(getCacheDir(), "tts-" + System.currentTimeMillis() + ".mp3");
+                try (java.io.InputStream in = conn.getInputStream();
+                     java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                }
+                ui.post(() -> playCloudAudio(f));
+            } catch (Exception e) {
+                android.util.Log.e("BONO", "cloud TTS failed, local fallback", e);
+                ui.post(() -> speakLocal(text));
+            }
+        }).start();
+    }
+
+    private void playCloudAudio(java.io.File f) {
+        try {
+            stopSpeech();
+            mediaPlayer = new android.media.MediaPlayer();
+            mediaPlayer.setDataSource(f.getAbsolutePath());
+            mediaPlayer.prepare();
+            mediaPlayer.setOnCompletionListener(mp -> {
+                currentState = "idle"; setState("idle");
+                js("window.BONO_LEVEL&&BONO_LEVEL(0)");
+                try { mp.release(); } catch (Exception ignored) {}
+                if (mediaPlayer == mp) mediaPlayer = null;
+            });
+            mediaPlayer.start();
+        } catch (Exception e) {
+            android.util.Log.e("BONO", "cloud audio play failed", e);
+            currentState = "idle"; setState("idle");
+        }
+    }
+
+    private void stopSpeech() {
+        try { if (mediaPlayer != null) { mediaPlayer.stop(); mediaPlayer.release(); mediaPlayer = null; } } catch (Exception ignored) {}
+        try { if (tts != null) tts.stop(); } catch (Exception ignored) {}
     }
 
     private void animateSpeakingLevel(int chars) {
@@ -320,7 +399,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             Toast.makeText(this, "Microphone permission needed", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (tts != null) tts.stop();
+        stopSpeech();
         if (recognizer == null || !SpeechRecognizer.isRecognitionAvailable(this)) {
             Toast.makeText(this, "⚠ Voice recognition engine missing on this device (Android Go). Typing works; voices will use cloud STT once an AI provider is configured.", Toast.LENGTH_LONG).show();
             captionMicFallback();
@@ -620,17 +699,22 @@ public class MainActivity extends Activity implements SensorEventListener {
         EditText ep = field("AI endpoint (e.g. https://api.openai.com/v1)", prefs.getString("endpoint", ""));
         EditText key = field("API key (stored only on this device)", "");
         EditText model = field("Model (e.g. gpt-4o-mini)", prefs.getString("model", "gpt-4o-mini"));
+        EditText voiceF = field("Voice (alloy/shimmer/nova/echo/fable/onyx)", prefs.getString("voice", "alloy"));
         EditText newPin = field("New PIN (leave empty to keep)", "");
-        col.addView(ep); col.addView(key); col.addView(model); col.addView(newPin);
+        col.addView(ep); col.addView(key); col.addView(model); col.addView(voiceF); col.addView(newPin);
+        ScrollView panelScroll = new ScrollView(this);
+        panelScroll.addView(col);
         AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("⚙ Parent settings")
-                .setView(col)
+                .setView(panelScroll)
                 .setPositiveButton("Save", (d, w) -> {
                     SharedPreferences.Editor ed = prefs.edit();
                     ed.putString("endpoint", ep.getText().toString().trim());
                     String k = key.getText().toString().trim();
                     if (!k.isEmpty()) ed.putString("api_key", k);
                     ed.putString("model", model.getText().toString().trim());
+                    String vf = voiceF.getText().toString().trim();
+                    if (!vf.isEmpty()) ed.putString("voice", vf);
                     String np = newPin.getText().toString().trim();
                     if (!np.isEmpty()) ed.putString("pin_hash", sha256("bono:" + np));
                     ed.apply();
