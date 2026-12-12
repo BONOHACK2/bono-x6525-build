@@ -41,8 +41,15 @@ jobs:
       - name: Restore persistent debug signing keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
+          path: android-robot/ci-keys
           key: bono-debug-keystore-v1
+
+      - name: Ensure CI debug keystore exists
+        run: |
+          mkdir -p ci-keys
+          if [ ! -f ci-keys/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ci-keys/debug.keystore -alias bono-debug -keyalg RSA -keysize 2048 -validity 10000 -storepass bono-debug -keypass bono-debug -dname "CN=BONO Debug, OU=Dev, O=BONO, L=MA, ST=MA, C=MA"
+          fi
 
       - name: Build debug APK
         run: |
