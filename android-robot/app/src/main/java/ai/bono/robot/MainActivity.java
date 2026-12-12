@@ -208,6 +208,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         bar.addView(b);
     }
 
+
+    private void addBtn(LinearLayout parent, String label, View.OnClickListener cb) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setOnClickListener(cb);
+        parent.addView(b, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
     private void hideSystemUi() {
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
