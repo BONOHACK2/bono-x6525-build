@@ -2,382 +2,717 @@ package ai.bono.robot;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.admin.DevicePolicyManager;
-import android.bluetooth.BluetoothAdapter;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.SurfaceTexture;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+import android.graphics.ImageFormat;
 import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
-import android.media.ToneGenerator;
-import android.media.AudioManager;
-import android.net.ConnectivityManager;
-import android.net.NetworkCapabilities;
+import android.media.Image;
+import android.media.ImageReader;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.DisplayMetrics;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.util.Base64;
 import android.view.Surface;
-import android.view.TextureView;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.Socket;
-import java.util.Arrays;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * BONO AI ROBOT — Android Native POC (diagnostic build).
- * Validates hardware/graphics/policy capabilities on the physical X6525.
- * No enforcement, no lock-task, no device-owner changes in this build.
+ * BONO AI ROBOT — MVP.
+ * Single-APK interactive robot: local agent core (SQLite memory, provider
+ * abstraction, tool/scene directives), voice (SpeechRecognizer + TTS),
+ * camera vision capture, generative WebView graphics, parent-gated admin.
+ * Development mode: no Device Owner enforcement, no lock-task without DO.
+ * API keys live only in private SharedPreferences on-device; never logged,
+ * never passed to JavaScript/graphics.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements SensorEventListener {
 
-    private TextView log;
+    // ---------- persistent memory (framework SQLite, no dependencies) ----------
+    static class MemoryDb extends SQLiteOpenHelper {
+        MemoryDb(Context c) { super(c, "bono_memory.db", null, 1); }
+        @Override public void onCreate(SQLiteDatabase db) {
+            db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, role TEXT, text TEXT, ts INTEGER)");
+        }
+        @Override public void onUpgrade(SQLiteDatabase db, int o, int n) {}
+        void add(String role, String text) {
+            ContentValues v = new ContentValues();
+            v.put("role", role); v.put("text", text); v.put("ts", System.currentTimeMillis());
+            getWritableDatabase().insert("messages", null, v);
+        }
+        List<String[]> recent(int limit) {
+            List<String[]> out = new ArrayList<>();
+            Cursor c = getReadableDatabase().query("messages",
+                    new String[]{"role", "text"}, null, null, null, null, "id DESC", String.valueOf(limit));
+            while (c.moveToNext()) out.add(0, new String[]{c.getString(0), c.getString(1)});
+            c.close();
+            return out;
+        }
+        void wipe() { getWritableDatabase().delete("messages", null, null); }
+    }
+
+    private WebView web;
+    private TextToSpeech tts;
+    private SpeechRecognizer recognizer;
+    private MemoryDb memory;
+    private SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private CameraDevice cameraDevice;
-    private TextureView preview;
+    private volatile boolean speaking = false;
+    private volatile String pendingImageB64 = null;
+    private ImageReader stillReader;
+    private long lastTiltMs = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        hideSystemUi();
+        prefs = getSharedPreferences("bono_config", Context.MODE_PRIVATE);
+        memory = new MemoryDb(this);
+        if (!prefs.contains("pin_hash")) {
+            prefs.edit().putString("pin_hash", sha256("bono:" + "1234")).apply();
+        }
+        initTts();
+        initRecognizer();
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF101418);
+        FrameLayout root = new FrameLayout(this);
+        web = new WebView(this);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(false);
+        ws.setAllowFileAccess(true);
+        web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        web.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override public void onPageFinished(WebView v, String url) {
+                js("window.BONO_STATE&&BONO_STATE('idle')");
+            }
+        });
+        web.loadUrl("file:///android_asset/robot.html");
+        root.addView(web);
 
-        TextView title = new TextView(this);
-        title.setText("BONO AI ROBOT — POC DIAGNOSTICS");
-        title.setTextColor(0xFF7DD3FC);
-        title.setTextSize(18);
-        root.addView(title);
-
-        log = new TextView(this);
-        log.setTextColor(0xFFCFE3FF);
-        log.setTextSize(13);
-        log.setPadding(12, 8, 12, 8);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(log);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        addBtn(row, "RUN DIAGNOSTICS", v -> runDiagnostics());
-        addBtn(row, "CAMERA PREVIEW", v -> toggleCamera());
-        addBtn(row, "SPEAKER BEEP", v -> beep());
-        addBtn(row, "MIC LEVEL", v -> micLevel());
-        addBtn(row, "GRAPHICS POC", v -> showWebView());
-        root.addView(row);
-
-        preview = new TextureView(this);
-        preview.setVisibility(View.GONE);
-        root.addView(preview, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setBackgroundColor(0xCC0D1117);
+        final EditText input = new EditText(this);
+        input.setHint("Talk or type…");
+        input.setTextColor(0xFFFFFFFF);
+        input.setHintTextColor(0xFF94A3B8);
+        input.setSingleLine(true);
+        bar.addView(input, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        addBarBtn(bar, "🎤", v -> startListening());
+        addBarBtn(bar, "📷", v -> capturePhoto());
+        addBarBtn(bar, "➤", v -> {
+            String t = input.getText().toString().trim();
+            if (!t.isEmpty()) { input.setText(""); sendChat(t); }
+        });
+        addBarBtn(bar, "⚙", v -> parentGate());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        lp.gravity = android.view.Gravity.BOTTOM;
+        root.addView(bar, lp);
         setContentView(root);
-        append("POC started. Tap RUN DIAGNOSTICS, then touch buttons.");
-        requestNeededPerms();
+        hideSystemUi();
+        requestPerms();
+
+        SensorManager sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
+    }
+
+    private void addBarBtn(LinearLayout bar, String label, View.OnClickListener cb) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(17);
+        b.setOnClickListener(cb);
+        bar.addView(b);
     }
 
     private void hideSystemUi() {
         getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
-    private void addBtn(LinearLayout row, String label, View.OnClickListener cb) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setTextSize(11);
-        b.setOnClickListener(cb);
-        row.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+    private void requestPerms() {
+        List<String> want = new ArrayList<>();
+        String[] all = {
+            Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.BLUETOOTH_CONNECT
+        };
+        for (String p : all) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) want.add(p);
+        }
+        if (!want.isEmpty()) requestPermissions(want.toArray(new String[0]), 11);
     }
 
-    private void append(final String s) {
-        ui.post(() -> {
-            log.append(s + "\n");
-            ((ScrollView) log.getParent()).fullScroll(View.FOCUS_DOWN);
-        });
-    }
-
-    private void requestNeededPerms() {
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
-                || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{
-                    Manifest.permission.CAMERA,
-                    Manifest.permission.RECORD_AUDIO}, 7);
+    // ---------- JS bridge (minimal, no credentials/device access) ----------
+    class Bridge {
+        @JavascriptInterface public void userTap() {
+            ui.post(() -> { if (tts != null && speaking) { tts.stop(); setState("idle"); } });
         }
-    }
-
-    private void runDiagnostics() {
-        append("--- DEVICE ---");
-        append("model=" + Build.MODEL + " device=" + Build.DEVICE + " product=" + Build.PRODUCT);
-        append("android=" + Build.VERSION.RELEASE + " sdk=" + Build.VERSION.SDK_INT
-                + " securityPatch=" + Build.VERSION.SECURITY_PATCH);
-        append("board=" + Build.BOARD + " hardware=" + Build.HARDWARE + " brand=" + Build.BRAND);
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        append("display=" + dm.widthPixels + "x" + dm.heightPixels + " densityDpi=" + dm.densityDpi);
-
-        append("--- CAMERAS ---");
-        try {
-            CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
-            String[] ids = cm.getCameraIdList();
-            append("count=" + ids.length);
-            for (String id : ids) {
-                CameraCharacteristics cc = cm.getCameraCharacteristics(id);
-                Integer facing = cc.get(CameraCharacteristics.LENS_FACING);
-                Boolean flash = cc.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
-                append(" cam " + id + " facing=" + facing + " flash=" + flash);
-            }
-        } catch (Exception e) {
-            append("camera error: " + e);
-        }
-
-        append("--- SENSORS ---");
-        try {
-            SensorManager sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
-            List<Sensor> sensors = sm.getSensorList(Sensor.TYPE_ALL);
-            append("sensorCount=" + sensors.size());
-            for (Sensor s : sensors) {
-                append(" " + s.getStringType() + " | " + s.getName() + " | vendor=" + s.getVendor());
-            }
-        } catch (Exception e) {
-            append("sensor error: " + e);
-        }
-
-        append("--- AUDIO ---");
-        try {
-            int rate = 16000;
-            int minBuf = AudioRecord.getMinBufferSize(rate,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            append("mic16k minBuffer=" + minBuf + " (mic input path via AudioRecord)");
-            append("audioManager mode=" + ((AudioManager) getSystemService(Context.AUDIO_SERVICE)).getMode());
-        } catch (Exception e) {
-            append("audio error: " + e);
-        }
-
-        append("--- NETWORK ---");
-        try {
-            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-            NetworkCapabilities cap = cm.getNetworkCapabilities(cm.getActiveNetwork());
-            append("activeNetwork caps=" + (cap == null ? "none" :
-                    ("wifi=" + cap.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                    + " cellular=" + cap.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                    + " validated=" + cap.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))));
-        } catch (Exception e) {
-            append("net error: " + e);
-        }
-        new Thread(() -> {
-            try (Socket s = new Socket("example.com", 443)) {
-                append("tcp443 example.com: CONNECT OK");
-            } catch (Exception e) {
-                append("tcp443 example.com: FAIL " + e.getMessage());
-            }
-        }).start();
-
-        append("--- BLUETOOTH ---");
-        try {
-            BluetoothAdapter ba = BluetoothAdapter.getDefaultAdapter();
-            append(ba == null ? "no bluetooth adapter"
-                    : ("state=" + ba.getState() + " name=" + ba.getName()
-                    + " bonded=" + (ba.getBondedDevices() == null ? -1 : ba.getBondedDevices().size())));
-        } catch (Exception e) {
-            append("bt error: " + e);
-        }
-
-        append("--- TOUCH ---");
-        append("multi-touch feature=" + getPackageManager()
-                .hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND));
-        log.setOnTouchListener((v, e) -> {
-            append("touch action=" + e.getActionMasked() + " pointers=" + e.getPointerCount());
-            return false;
-        });
-
-        append("--- DEVICE POLICY (detection only, no enforcement) ---");
-        try {
-            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
-            append("isDeviceOwnerApp(this)=" + dpm.isDeviceOwnerApp(getPackageName()));
-            append("isProfileOwnerApp(this)=" + dpm.isProfileOwnerApp(getPackageName()));
-            append("deviceAdminFeature=" + getPackageManager().hasSystemFeature("android.software.device_admin"));
-            append("managedDevice feature=" + getPackageManager()
-                    .hasSystemFeature("android.software.managed_device"));
-        } catch (Exception e) {
-            append("dpm error: " + e);
-        }
-        append("--- DONE ---");
-    }
-
-    private void beep() {
-        try {
-            ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_MUSIC, 80);
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP, 300);
-            append("speaker beep sent");
-            new Handler(Looper.getMainLooper()).postDelayed(tg::release, 600);
-        } catch (Exception e) {
-            append("beep error: " + e);
-        }
-    }
-
-    private void micLevel() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            append("mic permission not granted");
-            return;
-        }
-        new Thread(() -> {
-            int rate = 16000;
-            int minBuf = AudioRecord.getMinBufferSize(rate,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            AudioRecord rec = new AudioRecord(MediaRecorder.AudioSource.MIC, rate,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, minBuf * 2);
-            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-                append("mic init FAILED state=" + rec.getState());
-                rec.release();
-                return;
-            }
-            short[] buf = new short[minBuf / 2];
-            rec.startRecording();
-            long t0 = System.currentTimeMillis();
-            double sum = 0; int n = 0; int peak = 0;
-            while (System.currentTimeMillis() - t0 < 1500) {
-                int r = rec.read(buf, 0, buf.length);
-                if (r > 0) {
-                    for (int i = 0; i < r; i++) {
-                        sum += (double) buf[i] * buf[i];
-                        peak = Math.max(peak, Math.abs(buf[i]));
+        @JavascriptInterface public void onGameEvent(String json) {
+            ui.post(() -> {
+                try {
+                    JSONObject o = new JSONObject(json);
+                    if ("count".equals(o.optString("type"))
+                            && o.optInt("found") >= o.optInt("target") && o.optInt("target") > 0) {
+                        speakAndCaption("🎉 Bravo! You counted to " + o.optInt("target") + "!");
+                        memory.add("system", "child completed count game to " + o.optInt("target"));
                     }
-                    n += r;
-                }
-            }
-            rec.stop(); rec.release();
-            double rms = n == 0 ? 0 : Math.sqrt(sum / n);
-            final double rmsF = rms; final int peakF = peak; final int nF = n;
-            append("mic 1.5s: samples=" + nF + " rms=" + Math.round(rmsF) + " peak=" + peakF);
-        }).start();
+                } catch (Exception ignored) {}
+            });
+        }
     }
 
-    private void toggleCamera() {
-        if (preview.getVisibility() == View.VISIBLE) {
-            preview.setVisibility(View.GONE);
-            closeCamera();
-            append("camera preview off");
-            return;
-        }
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            append("camera permission not granted");
-            return;
-        }
-        preview.setVisibility(View.VISIBLE);
-        preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-            @Override public void onSurfaceTextureAvailable(SurfaceTexture st, int w, int h) {
-                openCamera(st, w, h);
+    private void js(String code) {
+        ui.post(() -> { if (web != null) web.evaluateJavascript(code, null); });
+    }
+
+    private void setState(String s) {
+        speaking = "speaking".equals(s);
+        js("window.BONO_STATE&&BONO_STATE('" + s + "')");
+        if ("listening".equals(s)) pulseLevel();
+    }
+
+    private void pulseLevel() {
+        // Lightweight speaking/listening visualisation while recognizer runs.
+        final long[] start = {System.currentTimeMillis()};
+        Runnable r = new Runnable() {
+            @Override public void run() {
+                if (!"listening".equals(currentState) && System.currentTimeMillis() - start[0] > 9000) return;
+                double v = 0.35 + 0.3 * Math.sin(System.currentTimeMillis() / 180.0);
+                js("window.BONO_LEVEL&&BONO_LEVEL(" + Math.max(0, Math.min(1, v)) + ")");
+                ui.postDelayed(this, 120);
             }
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture st, int w, int h) {}
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture st) { closeCamera(); return true; }
-            @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {}
+        };
+        ui.post(r);
+    }
+    private volatile String currentState = "idle";
+
+    private void setScene(JSONObject scene) {
+        if (scene == null) return;
+        js("window.BONO_SCENE&&BONO_SCENE(" + JSONObject.quote(scene.toString()) + ")");
+    }
+
+    private void setCaption(String t) {
+        js("window.BONO_CAPTION&&BONO_CAPTION(" + JSONObject.quote(t == null ? "" : t) + ")");
+    }
+
+    // ---------- TTS ----------
+    private void initTts() {
+        tts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                try { tts.setLanguage(Locale.forLanguageTag("ar")); } catch (Exception ignored) {}
+            }
         });
-        if (preview.isAvailable()) {
-            openCamera(preview.getSurfaceTexture(), preview.getWidth(), preview.getHeight());
-        }
+        tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            @Override public void onStart(String id) { currentState = "speaking"; setState("speaking"); }
+            @Override public void onDone(String id) { currentState = "idle"; setState("idle"); js("window.BONO_LEVEL&&BONO_LEVEL(0)"); }
+            @Override public void onError(String id) { currentState = "idle"; setState("idle"); }
+        });
     }
 
-    private void openCamera(SurfaceTexture st, int w, int h) {
-        try {
-            CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
-            String best = null;
-            for (String id : cm.getCameraIdList()) {
-                CameraCharacteristics cc = cm.getCameraCharacteristics(id);
-                Integer f = cc.get(CameraCharacteristics.LENS_FACING);
-                if (f != null && f == CameraCharacteristics.LENS_FACING_BACK) { best = id; break; }
-                if (best == null) best = id;
+    private void speakAndCaption(String text) {
+        setCaption(text);
+        if (tts == null) return;
+        boolean arabic = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 0x0600 && c <= 0x06FF) { arabic = true; break; }
+        }
+        try { tts.setLanguage(arabic ? Locale.forLanguageTag("ar") : Locale.US); } catch (Exception ignored) {}
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bono-utt-" + System.currentTimeMillis());
+        animateSpeakingLevel(text.length());
+    }
+
+    private void animateSpeakingLevel(int chars) {
+        final long end = System.currentTimeMillis() + Math.max(1200, chars * 55L);
+        Runnable r = new Runnable() {
+            @Override public void run() {
+                if (System.currentTimeMillis() > end) { js("window.BONO_LEVEL&&BONO_LEVEL(0)"); return; }
+                double v = 0.3 + 0.45 * Math.abs(Math.sin(System.currentTimeMillis() / 140.0));
+                js("window.BONO_LEVEL&&BONO_LEVEL(" + v + ")");
+                ui.postDelayed(this, 110);
             }
-            if (best == null) { append("no camera"); return; }
-            st.setDefaultBufferSize(1280, 720);
-            final String camId = best;
-            cm.openCamera(camId, new CameraDevice.StateCallback() {
-                @Override public void onOpened(CameraDevice device) {
-                    cameraDevice = device;
-                    try {
-                        Surface surface = new Surface(st);
-                        CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                        b.addTarget(surface);
-                        device.createCaptureSession(Arrays.asList(surface),
-                                new CameraCaptureSession.StateCallback() {
-                                    @Override public void onConfigured(CameraCaptureSession s) {
-                                        try {
-                                            s.setRepeatingRequest(b.build(),
-                                                    new CameraCaptureSession.CaptureCallback() {}, null);
-                                            append("camera preview LIVE id=" + camId);
-                                        } catch (Exception e) { append("preview req error " + e); }
-                                    }
-                                    @Override public void onConfigureFailed(CameraCaptureSession s) {
-                                        append("camera configure FAILED");
-                                    }
-                                }, null);
-                    } catch (Exception e) { append("camera session error " + e); }
-                }
-                @Override public void onDisconnected(CameraDevice device) { device.close(); }
-                @Override public void onError(CameraDevice device, int error) {
-                    append("camera error code=" + error); device.close();
-                }
-            }, null);
-        } catch (CameraAccessException e) {
-            append("camera access error " + e);
+        };
+        ui.post(r);
+    }
+
+    // ---------- Speech recognition ----------
+    private void initRecognizer() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return;
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        recognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle b) { currentState = "listening"; setState("listening"); }
+            @Override public void onBeginningOfSpeech() {}
+            @Override public void onRmsChanged(float r) {
+                js("window.BONO_LEVEL&&BONO_LEVEL(" + Math.max(0, Math.min(1, r / 8f)) + ")");
+            }
+            @Override public void onBufferReceived(byte[] b) {}
+            @Override public void onEndOfSpeech() { currentState = "thinking"; setState("thinking"); }
+            @Override public void onError(int e) { currentState = "idle"; setState("idle"); }
+            @Override public void onResults(Bundle r) {
+                ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                currentState = "thinking"; setState("thinking");
+                if (m != null && !m.isEmpty()) sendChat(m.get(0));
+                else setState("idle");
+            }
+            @Override public void onPartialResults(Bundle p) {}
+            @Override public void onEvent(int t, Bundle b) {}
+        });
+    }
+
+    private void startListening() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPerms();
+            Toast.makeText(this, "Microphone permission needed", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (tts != null) tts.stop();
+        if (recognizer == null) {
+            Toast.makeText(this, "Speech recognition unavailable — type instead", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        try {
+            recognizer.startListening(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Recognizer busy — type instead", Toast.LENGTH_SHORT).show();
         }
     }
 
-    private void closeCamera() {
-        if (cameraDevice != null) {
-            cameraDevice.close();
-            cameraDevice = null;
+    // ---------- Camera still capture (vision into conversation) ----------
+    private void capturePhoto() {
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPerms();
+            Toast.makeText(this, "Camera permission needed", Toast.LENGTH_SHORT).show();
+            return;
         }
-    }
-
-    private void showWebView() {
-        WebView wv = new WebView(this);
-        WebSettings ws = wv.getSettings();
-        ws.setJavaScriptEnabled(true);
-        wv.loadUrl("file:///android_asset/poc.html");
-        setContentView(wv);
-        hideSystemUi();
-        append("graphics poc loaded (WebView). Press BACK is disabled in poc; use app restart to return.");
-        wv.setOnTouchListener((v, e) -> false);
-        // Write a dummy file to prove internal storage path works (no permission needed).
+        Toast.makeText(this, "📷 Looking…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            try (OutputStream os = openFileOutput("poc_write_test.txt", Context.MODE_PRIVATE)) {
-                os.write("bono-poc-write-ok".getBytes());
-                append("internal storage write OK");
+            try {
+                CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+                String camId = null;
+                for (String id : cm.getCameraIdList()) {
+                    Integer f = cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING);
+                    if (f != null && f == CameraCharacteristics.LENS_FACING_BACK) { camId = id; break; }
+                    if (camId == null) camId = id;
+                }
+                if (camId == null) { ui.post(() -> Toast.makeText(this, "No camera", Toast.LENGTH_SHORT).show()); return; }
+                final String useId = camId;
+                stillReader = ImageReader.newInstance(1280, 720, ImageFormat.JPEG, 1);
+                stillReader.setOnImageAvailableListener(reader -> {
+                    Image img = reader.acquireLatestImage();
+                    if (img != null) {
+                        ByteBuffer buf = img.getPlanes()[0].getBuffer();
+                        byte[] bytes = new byte[buf.remaining()];
+                        buf.get(bytes);
+                        pendingImageB64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                        img.close();
+                        ui.post(() -> {
+                            Toast.makeText(this, "👀 I see it! Ask me about it", Toast.LENGTH_SHORT).show();
+                            setCaption("👀 شوفتي؟ سولني عليها!");
+                        });
+                    }
+                    try { reader.close(); } catch (Exception ignored) {}
+                }, new Handler(Looper.getMainLooper()));
+                cm.openCamera(useId, new CameraDevice.StateCallback() {
+                    @Override public void onOpened(CameraDevice device) {
+                        try {
+                            CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
+                            b.addTarget(stillReader.getSurface());
+                            device.createCaptureSession(
+                                    java.util.Collections.singletonList(stillReader.getSurface()),
+                                    new CameraCaptureSession.StateCallback() {
+                                        @Override public void onConfigured(CameraCaptureSession s) {
+                                            try { s.capture(b.build(), null, null); } catch (Exception ignored) {}
+                                        }
+                                        @Override public void onConfigureFailed(CameraCaptureSession s) {}
+                                    }, null);
+                            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                                try { device.close(); } catch (Exception ignored) {}
+                            }, 2500);
+                        } catch (Exception ignored) {}
+                    }
+                    @Override public void onDisconnected(CameraDevice d) { d.close(); }
+                    @Override public void onError(CameraDevice d, int e) { d.close(); }
+                }, null);
             } catch (Exception e) {
-                append("internal storage write FAIL " + e.getMessage());
+                ui.post(() -> Toast.makeText(this, "Camera error", Toast.LENGTH_SHORT).show());
             }
         }).start();
     }
+
+    // ---------- AI provider (OpenAI-compatible; key never leaves native) ----------
+    private void sendChat(String userText) {
+        memory.add("user", userText);
+        currentState = "thinking"; setState("thinking");
+        setCaption("🤔…");
+        final String img = pendingImageB64;
+        pendingImageB64 = null;
+        new Thread(() -> {
+            String reply = null;
+            JSONObject scene = null;
+            String endpoint = prefs.getString("endpoint", "").trim();
+            String apiKey = prefs.getString("api_key", "").trim();
+            String model = prefs.getString("model", "gpt-4o-mini").trim();
+            if (!endpoint.isEmpty() && !apiKey.isEmpty()) {
+                try {
+                    JSONObject req = buildAiRequest(userText, img, model);
+                    JSONObject resp = postJson(expandEndpoint(endpoint), req, apiKey);
+                    if (resp != null) {
+                        JSONObject msg = resp.optJSONArray("choices").optJSONObject(0).optJSONObject("message");
+                        String content = msg != null ? msg.optString("content") : "";
+                        JSONObject parsed = splitScene(content);
+                        reply = parsed.optString("text");
+                        scene = parsed.optJSONObject("scene");
+                    }
+                } catch (Exception e) {
+                    reply = null;
+                }
+            }
+            if (reply == null || reply.isEmpty()) {
+                JSONObject local = localBrain(userText, img != null);
+                reply = local.optString("text");
+                scene = local.optJSONObject("scene");
+                if (img != null && (endpoint.isEmpty() || apiKey.isEmpty())) {
+                    reply += " (📷 I took a photo — add an AI provider key in ⚙ Parent to analyse it.)";
+                }
+            }
+            final String finalReply = reply;
+            final JSONObject finalScene = scene;
+            memory.add("assistant", finalReply);
+            ui.post(() -> {
+                if (finalScene != null) setScene(finalScene);
+                js("window.BONO_SCENE&&BONO_SCENE(" + JSONObject.quote("{\"type\":\"emotion\",\"name\":\"excited\"}") + ")");
+                speakAndCaption(finalReply);
+            });
+        }).start();
+    }
+
+    private String expandEndpoint(String e) {
+        if (e.endsWith("/chat/completions")) return e;
+        if (e.endsWith("/")) return e + "chat/completions";
+        if (e.endsWith("/v1")) return e + "/chat/completions";
+        return e + "/v1/chat/completions";
+    }
+
+    private JSONObject buildAiRequest(String userText, String imageB64, String model) throws Exception {
+        JSONObject req = new JSONObject();
+        req.put("model", model);
+        req.put("stream", false);
+        JSONArray msgs = new JSONArray();
+        JSONObject sys = new JSONObject()
+                .put("role", "system")
+                .put("content", "You are BONO, a friendly robot for a young child. Answer short, warm, simple. "
+                        + "You may add ONE scene directive at the end in a fenced block ```scene {json} ``` "
+                        + "with type shapes|countGame|face|emotion following the robot graphics schema. "
+                        + "Never ask for personal data. Keep child-safe content.");
+        msgs.put(sys);
+        for (String[] m : memory.recent(10)) {
+            JSONObject mm = new JSONObject();
+            mm.put("role", "user".equals(m[0]) ? "user" : ("assistant".equals(m[0]) ? "assistant" : "system"));
+            if (imageB64 != null && "user".equals(m[0]) && m[1].equals(userText)) {
+                JSONArray parts = new JSONArray();
+                parts.put(new JSONObject().put("type", "text").put("text", userText + " What do you see in this photo?"));
+                parts.put(new JSONObject().put("type", "image_url")
+                        .put("image_url", new JSONObject().put("url", "data:image/jpeg;base64," + imageB64)));
+                mm.put("content", parts);
+            } else {
+                mm.put("content", m[1]);
+            }
+            msgs.put(mm);
+        }
+        req.put("messages", msgs);
+        return req;
+    }
+
+    private JSONObject postJson(String urlStr, JSONObject body, String apiKey) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(60000);
+        conn.setDoOutput(true);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(body.toString().getBytes("UTF-8"));
+        }
+        int code = conn.getResponseCode();
+        BufferedReader br = new BufferedReader(new InputStreamReader(
+                code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close();
+        if (code < 200 || code >= 300) return null;
+        return new JSONObject(sb.toString());
+    }
+
+    private JSONObject splitScene(String content) {
+        JSONObject out = new JSONObject();
+        String text = content == null ? "" : content.trim();
+        int s = text.indexOf("```scene");
+        if (s >= 0) {
+            int e = text.indexOf("```", s + 8);
+            if (e > s) {
+                String json = text.substring(s + 8, e).trim();
+                try { out.put("scene", new JSONObject(json)); } catch (Exception ignored) {}
+                text = (text.substring(0, s) + text.substring(e + 3)).trim();
+            }
+        }
+        out.put("text", text.isEmpty() ? "…" : text);
+        return out;
+    }
+
+    // ---------- Local fallback brain (works fully offline, no key) ----------
+    private JSONObject localBrain(String text, boolean hasPhoto) {
+        JSONObject out = new JSONObject();
+        String t = text.toLowerCase(Locale.ROOT);
+        try {
+            // counting game: "count 5" / "عد 5" / "count to five"
+            String numWord = null;
+            String[] words = {"one","two","three","four","five","six","seven","eight","nine"};
+            for (int i = 0; i < words.length; i++) if (t.contains(words[i])) numWord = words[i];
+            java.util.regex.Matcher dm = java.util.regex.Pattern.compile("(\\d+)").matcher(t);
+            Integer n = null;
+            if (dm.find()) n = Integer.parseInt(dm.group(1));
+            else if (numWord != null) n = ArraysIndex.of(words, numWord) + 1;
+            if ((t.contains("count") || t.contains("عد") || t.contains("عاود")) && n != null && n >= 1 && n <= 9) {
+                out.put("text", "يلا نلعبو! Count with me — tap the stars until we reach " + n + "! ⭐");
+                out.put("scene", new JSONObject().put("type", "countGame").put("target", n));
+                return out;
+            }
+            // simple math a+b / a-b
+            java.util.regex.Matcher mm = java.util.regex.Pattern.compile("(\\d+)\\s*([+\\-x*])\\s*(\\d+)").matcher(t);
+            if (mm.find()) {
+                int a = Integer.parseInt(mm.group(1)); int b = Integer.parseInt(mm.group(3));
+                char op = mm.group(2).charAt(0);
+                int r = op == '+' ? a + b : op == '-' ? a - b : a * b;
+                JSONArray items = new JSONArray();
+                for (int i = 0; i < Math.min(r, 12); i++) {
+                    items.put(new JSONObject()
+                            .put("shape", i % 3 == 0 ? "rect" : (i % 3 == 1 ? "tri" : "circle"))
+                            .put("x", 0.15 + 0.7 * ((i * 0.37) % 1))
+                            .put("y", 0.3 + 0.4 * ((i * 0.61) % 1))
+                            .put("label", String.valueOf(i + 1)));
+                }
+                out.put("text", a + " " + op + " " + b + " = " + r + "! Count the shapes with me!");
+                out.put("scene", new JSONObject().put("type", "shapes").put("items", items));
+                return out;
+            }
+            if (t.contains("color") || t.contains("colour") || t.contains("shape")
+                    || t.contains("لون") || t.contains("شكل")) {
+                JSONArray items = new JSONArray();
+                String[] labels = {"red", "blue", "green", "yellow", "star"};
+                for (int i = 0; i < 5; i++) {
+                    items.put(new JSONObject()
+                            .put("shape", i % 2 == 0 ? "circle" : "tri")
+                            .put("x", 0.15 + i * 0.18).put("y", 0.45).put("label", labels[i]));
+                }
+                out.put("text", "Look! Circles and triangles in many colours. Which colour do you like most?");
+                out.put("scene", new JSONObject().put("type", "shapes").put("items", items));
+                return out;
+            }
+            if (hasPhoto) {
+                out.put("text", "I took a photo! Add an AI provider key in Parent settings (⚙) and I can tell you what I see.");
+                out.put("scene", new JSONObject().put("type", "emotion").put("name", "excited"));
+                return out;
+            }
+            if (t.contains("hello") || t.contains("hi") || t.contains("سلام") || t.contains("مرحبا")) {
+                out.put("text", "أهلا وسهلا! أنا BONO، صديقك الروبوت. شنو بغيتي نلعبو اليوم؟");
+                out.put("scene", new JSONObject().put("type", "emotion").put("name", "excited"));
+                return out;
+            }
+            out.put("text", "سمعتك مزيان! قولي: نلعبو لعبة العدّ (قول \"count 5\")، ولا ندير عملية حساب ليك (مثلاً 3 + 4)؟");
+            out.put("scene", new JSONObject().put("type", "face"));
+        } catch (Exception e) {
+            try { out.put("text", "أنا هنا! جرب تقول count 5."); } catch (Exception ignored) {}
+        }
+        return out;
+    }
+
+    static class ArraysIndex {
+        static int of(String[] a, String v) {
+            for (int i = 0; i < a.length; i++) if (a[i].equals(v)) return i;
+            return -1;
+        }
+    }
+
+    // ---------- Parent administration (PIN gated; never exposed to JS) ----------
+    private void parentGate() {
+        final EditText pin = new EditText(this);
+        pin.setHint("Parent PIN");
+        pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("🔒 Parent area")
+                .setView(pin)
+                .setPositiveButton("Unlock", (d, w) -> {
+                    String entered = sha256("bono:" + pin.getText().toString().trim());
+                    if (entered.equals(prefs.getString("pin_hash", ""))) showParentPanel();
+                    else Toast.makeText(this, "Wrong PIN", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showParentPanel() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        EditText ep = field("AI endpoint (e.g. https://api.openai.com/v1)", prefs.getString("endpoint", ""));
+        EditText key = field("API key (stored only on this device)", "");
+        EditText model = field("Model (e.g. gpt-4o-mini)", prefs.getString("model", "gpt-4o-mini"));
+        EditText newPin = field("New PIN (leave empty to keep)", "");
+        col.addView(ep); col.addView(key); col.addView(model); col.addView(newPin);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("⚙ Parent settings")
+                .setView(col)
+                .setPositiveButton("Save", (d, w) -> {
+                    SharedPreferences.Editor ed = prefs.edit();
+                    ed.putString("endpoint", ep.getText().toString().trim());
+                    String k = key.getText().toString().trim();
+                    if (!k.isEmpty()) ed.putString("api_key", k);
+                    ed.putString("model", model.getText().toString().trim());
+                    String np = newPin.getText().toString().trim();
+                    if (!np.isEmpty()) ed.putString("pin_hash", sha256("bono:" + np));
+                    ed.apply();
+                    Toast.makeText(this, "Saved on device", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        dlg.setButton(AlertDialog.BUTTON_NEUTRAL, "More…", (d, w) -> showParentMore());
+        dlg.show();
+    }
+
+    private void showParentMore() {
+        DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
+        boolean isDo = false;
+        try { isDo = dpm.isDeviceOwnerApp(getPackageName()); } catch (Exception ignored) {}
+        String msg = "Device Owner active: " + isDo + "\n"
+                + "(Provisioning / Lock Task requires explicit owner approval — never auto-applied.)";
+        new AlertDialog.Builder(this)
+                .setTitle("Device protection")
+                .setMessage(msg)
+                .setPositiveButton("Start Lock Task (needs DO)", (d, w) -> {
+                    if (!isDo) {
+                        Toast.makeText(this, "Lock Task needs Device Owner first (approval gated)", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    try { startLockTask(); } catch (Exception e) {
+                        Toast.makeText(this, "Lock Task failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNeutralButton("Test network + Bluetooth", (d, w) -> parentNetTest())
+                .setNegativeButton("Clear memory", (d, w) -> {
+                    memory.wipe();
+                    Toast.makeText(this, "Conversation memory cleared", Toast.LENGTH_SHORT).show();
+                })
+                .show();
+    }
+
+    private void parentNetTest() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities cap = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            sb.append("network=").append(cap == null ? "none" :
+                    ("wifi=" + cap.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                     + " validated=" + cap.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)));
+        } catch (Exception e) { sb.append("net err ").append(e.getMessage()); }
+        try {
+            android.bluetooth.BluetoothAdapter ba = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+            if (ba == null) sb.append("\nbluetooth: none");
+            else if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+                sb.append("\nbluetooth: state=").append(ba.getState()).append(" name=").append(ba.getName());
+            } else sb.append("\nbluetooth: BLUETOOTH_CONNECT not granted yet");
+        } catch (Exception e) { sb.append("\nbt err ").append(e.getMessage()); }
+        new AlertDialog.Builder(this).setTitle("Connectivity")
+                .setMessage(sb.toString()).setPositiveButton("OK", null).show();
+    }
+
+    private EditText field(String hint, String value) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setSingleLine(true);
+        if (value != null && !value.isEmpty()) e.setText(value);
+        return e;
+    }
+
+    private String sha256(String s) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest(s.getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : d) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) { return ""; }
+    }
+
+    // ---------- motion sensors -> graphics tilt ----------
+    @Override public void onSensorChanged(SensorEvent e) {
+        if (e.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
+        long now = System.currentTimeMillis();
+        if (now - lastTiltMs < 120) return;
+        lastTiltMs = now;
+        float x = e.values[0] / 9.81f, y = e.values[1] / 9.81f;
+        js("window.BONO_TILT&&BONO_TILT(" + x + "," + y + ")");
+    }
+    @Override public void onAccuracyChanged(Sensor s, int a) {}
 
     @Override protected void onDestroy() {
-        closeCamera();
+        try { if (recognizer != null) recognizer.destroy(); } catch (Exception ignored) {}
+        try { if (tts != null) tts.shutdown(); } catch (Exception ignored) {}
+        try {
+            SensorManager sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            sm.unregisterListener(this);
+        } catch (Exception ignored) {}
         super.onDestroy();
     }
 }

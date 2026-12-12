@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>BONO Robot</title>
+<style>
+  html,body{margin:0;padding:0;background:#0d1117;color:#dbeafe;font-family:sans-serif;overflow:hidden;height:100%}
+  #c{position:absolute;inset:0}
+  #hud{position:absolute;top:10px;left:12px;font-size:15px;line-height:1.55;text-shadow:0 1px 3px #000;pointer-events:none;max-width:60%}
+  #state{color:#7dd3fc;font-weight:bold}
+  #caption{position:absolute;left:0;right:0;bottom:64px;text-align:center;font-size:21px;line-height:1.4;
+    padding:8px 18px;color:#fff;text-shadow:0 2px 6px #000;pointer-events:none}
+  #score{color:#fbbf24;font-weight:bold}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><span id="state">idle</span><br><span id="fps">— fps</span> <span id="score"></span></div>
+<div id="caption"></div>
+<script>
+(function(){
+  var cv=document.getElementById('c'), ctx=cv.getContext('2d');
+  var W=0,H=0; function fit(){W=cv.width=innerWidth;H=cv.height=innerHeight;} fit(); addEventListener('resize',fit);
+
+  var state='idle';           // idle|listening|thinking|speaking
+  var emotion='happy';        // happy|thinking|excited|calm
+  var scene={type:'face'};    // structured scene instruction
+  var level=0;                // audio level 0..1 from native
+  var ball={x:0.5,y:0.55,vx:0.0006,vy:0.0004,r:26};
+  var tilt={x:0,y:0};         // device motion from native sensors
+  var touches={}; var maxPointers=0;
+  var game=null;              // count game {target,found,items:[{x,y,r,hit}]}
+  var t0=performance.now(), frames=0, lastFpsT=t0;
+
+  function face(cx,cy,r,now){
+    // friendly robot face, purely geometric (no fixed avatar assets; style via scene.style)
+    var style=scene.style||{};
+    var body=style.body||'#38bdf8', accent=style.accent||'#fbbf24';
+    ctx.beginPath(); ctx.fillStyle=body;
+    ctx.arc(cx,cy,r,0,6.2832); ctx.fill();
+    // antenna
+    ctx.strokeStyle=accent; ctx.lineWidth=r*0.08;
+    ctx.beginPath(); ctx.moveTo(cx,cy-r); ctx.lineTo(cx,cy-r*1.35); ctx.stroke();
+    ctx.beginPath(); ctx.fillStyle=accent; ctx.arc(cx,cy-r*1.42,r*0.16,0,6.2832); ctx.fill();
+    // eyes: blink every ~3.4s; listening => bigger; thinking => look up
+    var blink=((now/3400)%1)<0.04;
+    var er=r*0.13, ey=cy-r*0.12, ex=r*0.38;
+    var look = state==='thinking' ? -r*0.06 : (state==='speaking' ? r*0.03 : 0);
+    ctx.fillStyle='#0d1117';
+    [-1,1].forEach(function(s){
+      if(blink){ ctx.fillRect(cx+s*ex-er, ey-2, er*2, 4); }
+      else { ctx.beginPath(); ctx.arc(cx+s*ex, ey+look, er*(state==='listening'?1.35:1),0,6.2832); ctx.fill(); }
+    });
+    // mouth: speaking => animated open; excited => smile arc; calm => line
+    ctx.strokeStyle='#0d1117'; ctx.lineWidth=r*0.07; ctx.beginPath();
+    if(state==='speaking'){
+      var h=r*0.16*(0.4+level*1.6);
+      ctx.ellipse(cx,cy+r*0.34,r*0.22,h,0,0,6.2832); ctx.fillStyle='#0d1117'; ctx.fill();
+    } else if(emotion==='excited'){
+      ctx.arc(cx,cy+r*0.12,r*0.42,0.15*Math.PI,0.85*Math.PI);
+    } else {
+      ctx.moveTo(cx-r*0.3,cy+r*0.36); ctx.lineTo(cx+r*0.3,cy+r*0.36);
+    }
+    ctx.stroke();
+    // ears
+    ctx.fillStyle=accent;
+    ctx.fillRect(cx-r*1.12,cy-r*0.18,r*0.22,r*0.36);
+    ctx.fillRect(cx+r*0.9,cy-r*0.18,r*0.22,r*0.36);
+  }
+
+  function drawShapes(now){
+    var items=scene.items||[], cols=scene.colors||['#38bdf8','#fbbf24','#34d399','#f472b6','#a78bfa'];
+    items.forEach(function(it,i){
+      var x=it.x*W, y=it.y*H, r=22+((i*7)%9);
+      var bobY=Math.sin(now/600+i)*8;
+      ctx.beginPath(); ctx.fillStyle=cols[i%cols.length];
+      if(it.shape==='rect') ctx.rect(x-r,y-r+bobY,r*2,r*2);
+      else if(it.shape==='tri'){ ctx.moveTo(x,y-r*1.2+bobY); ctx.lineTo(x-r,y+r+bobY); ctx.lineTo(x+r,y+r+bobY); ctx.closePath(); }
+      else ctx.arc(x,y+bobY,r,0,6.2832);
+      ctx.fill();
+      if(it.label){ ctx.fillStyle='#fff'; ctx.font='bold 20px sans-serif'; ctx.textAlign='center'; ctx.fillText(it.label,x,y-r-10+bobY); }
+    });
+  }
+
+  function newCountGame(target){
+    var items=[];
+    for(var i=0;i<target;i++){
+      items.push({x:(0.12+0.76*((i*0.37)%1)), y:(0.25+0.5*(((i*0.61)%1))), r:34, hit:false});
+    }
+    game={target:target, found:0, items:items};
+    document.getElementById('score').textContent='⭐ 0/'+target;
+  }
+
+  function drawGame(){
+    if(!game) return;
+    game.items.forEach(function(it){
+      var x=it.x*W,y=it.y*H;
+      ctx.beginPath(); ctx.fillStyle=it.hit?'#34d399':'#fbbf24';
+      ctx.arc(x,y,it.r,0,6.2832); ctx.fill();
+      ctx.fillStyle='#0d1117'; ctx.font='bold 26px sans-serif'; ctx.textAlign='center';
+      ctx.fillText(it.hit?'✓':'?',x,y+9);
+    });
+  }
+
+  cv.addEventListener('touchstart',function(e){e.preventDefault();
+    for(var i=0;i<e.changedTouches.length;i++){var t=e.changedTouches[i];touches[t.identifier]={x:t.clientX,y:t.clientY};}
+    maxPointers=Math.max(maxPointers,Object.keys(touches).length);
+    if(game){
+      for(var id in touches){ game.items.forEach(function(it){
+        if(!it.hit && Math.hypot(it.x*W-touches[id].x,it.y*H-touches[id].y)<it.r+14){
+          it.hit=true; game.found++;
+          document.getElementById('score').textContent='⭐ '+game.found+'/'+game.target;
+          if(window.AndroidBridge) AndroidBridge.onGameEvent(JSON.stringify({type:'count',found:game.found,target:game.target}));
+          if(game.found>=game.target){ setTimeout(function(){game=null;document.getElementById('score').textContent='';},2500); }
+        }}); }
+    }
+  },{passive:false});
+  cv.addEventListener('touchmove',function(e){e.preventDefault();
+    for(var i=0;i<e.changedTouches.length;i++){var t=e.changedTouches[i];touches[t.identifier]={x:t.clientX,y:t.clientY};}
+  },{passive:false});
+  function end(e){for(var i=0;i<e.changedTouches.length;i++)delete touches[e.changedTouches[i].identifier];}
+  cv.addEventListener('touchend',end); cv.addEventListener('touchcancel',end);
+
+  // Native-callable API (validated scene instructions only — no arbitrary code)
+  window.BONO_STATE=function(s){ state=s; document.getElementById('state').textContent=s; };
+  window.BONO_LEVEL=function(v){ level=Math.max(0,Math.min(1,v)); };
+  window.BONO_TILT=function(x,y){ tilt.x=x; tilt.y=y; };
+  window.BONO_CAPTION=function(t){ document.getElementById('caption').textContent=t||''; };
+  window.BONO_SCENE=function(json){
+    try{
+      var s=JSON.parse(json);
+      if(!s||typeof s!=='object') return;
+      if(s.type==='countGame'){ scene={type:'face'}; newCountGame(Math.max(1,Math.min(9,s.target|0||3))); return; }
+      if(s.type==='shapes'){ scene={type:'shapes',items:(s.items||[]).slice(0,12),colors:s.colors,style:s.style}; game=null; return; }
+      if(s.type==='face'){ scene={type:'face',style:s.style}; game=null; return; }
+      if(s.type==='emotion'){ emotion=['happy','thinking','excited','calm'].indexOf(s.name)>=0?s.name:'happy'; return; }
+    }catch(e){}
+  };
+
+  function frame(now){
+    frames++;
+    if(now-lastFpsT>1000){ document.getElementById('fps').textContent=Math.round(frames*1000/(now-lastFpsT))+' fps'; frames=0; lastFpsT=now; }
+    ctx.fillStyle='#0d1117'; ctx.fillRect(0,0,W,H);
+    // ambient stars
+    ctx.fillStyle='rgba(255,255,255,0.25)';
+    for(var i=0;i<40;i++){ var sx=((i*137.5)%W), sy=((i*89.3)%H); ctx.fillRect(sx,sy,2,2); }
+    if(scene.type==='shapes') drawShapes(now);
+    // ball reacts to tilt (device motion) + gentle drift
+    ball.vx+=tilt.x*0.00002; ball.vy+=tilt.y*0.00002;
+    ball.vx*=0.99; ball.vy*=0.99;
+    ball.x+=ball.vx*16; ball.y+=ball.vy*16;
+    if(ball.x<0.06||ball.x>0.94) ball.vx*=-1;
+    if(ball.y<0.12||ball.y>0.88) ball.vy*=-1;
+    ctx.beginPath(); ctx.fillStyle='#fbbf24';
+    ctx.arc(ball.x*W,ball.y*H,ball.r*(1+level*0.5),0,6.2832); ctx.fill();
+    face(W*0.5,H*0.52,Math.min(W,H)*0.20,now);
+    drawGame();
+    for(var id in touches){ var t=touches[id]; ctx.beginPath(); ctx.strokeStyle='#7dd3fc'; ctx.lineWidth=3; ctx.arc(t.x,t.y,26,0,6.2832); ctx.stroke(); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.BONO_READY=true;
+})();
+</script>
+</body>
+</html>

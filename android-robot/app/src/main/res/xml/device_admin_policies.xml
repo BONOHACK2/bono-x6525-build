@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<DeviceAdmin>
+    <!-- Development mode: no policies enforced. Policies are added only
+         after explicit owner approval for Device Owner provisioning. -->
+    <uses-policies>
+    </uses-policies>
+</DeviceAdmin>

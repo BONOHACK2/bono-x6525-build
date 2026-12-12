@@ -10,8 +10,8 @@ android {
         applicationId 'ai.bono.robot'
         minSdk 26
         targetSdk 33
-        versionCode 1
-        versionName '0.1-poc'
+        versionCode 2
+        versionName '0.2-mvp'
     }
 
     buildTypes {
