@@ -31,11 +31,21 @@ jobs:
           set -euo pipefail
           curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
           unzip -q /tmp/gradle.zip -d /tmp
-          /tmp/gradle-8.9/bin/gradle wrapper --gradle-version 8.9 --no-daemon
+          for attempt in 1 2 3 4; do
+            /tmp/gradle-8.9/bin/gradle wrapper --gradle-version 8.9 --no-daemon --max-workers=2 && break
+            echo "wrapper attempt $attempt failed (likely Maven 429), waiting 45s..."
+            sleep 45
+          done
           chmod +x gradlew
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew assembleDebug --no-daemon --max-workers=2 --stacktrace && break
+            echo "build attempt $attempt failed, waiting 45s..."
+            sleep 45
+          done
+          test -f app/build/outputs/apk/debug/app-debug.apk
 
       - name: Collect artifact + checksums
         run: |
