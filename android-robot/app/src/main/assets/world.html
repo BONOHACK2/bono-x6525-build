@@ -393,7 +393,7 @@ import * as THREE from './three.module.min.js';
     nebulaUniforms.uTime.value = t;
     nebulaUniforms.uLevel.value = window.__audioLevel || 0;
     nebula.position.copy(camera.position);
-    stars.rotation.z = t * 0.004;
+    starShells.forEach(function(sh, si){ sh.rotation.z = t * 0.004 * (si + 1); });
     galaxies.forEach(function(g){ g.rotation.y += (g.userData.spin || 0.01) * 0.016; });
     orbiters.forEach(function(m, i){
       var o = m.userData.orbit;
