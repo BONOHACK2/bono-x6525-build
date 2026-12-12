@@ -343,8 +343,13 @@ public class MainActivity extends Activity implements SensorEventListener {
                     }
                     if (code < 200 || code >= 300) throw new Exception("HTTP " + code + ": " + sb.toString().substring(0, Math.min(160, sb.length())));
                     JSONObject resp = new JSONObject(sb.toString());
-                    JSONObject secret = resp.optJSONObject("client_secret");
-                    String token = secret != null ? secret.optString("value") : "";
+                    // Current API shape: {value, expires_at, session:{...}};
+                    // older shape: {client_secret:{value,...}}. Accept both.
+                    String token = resp.optString("value", "");
+                    if (token.isEmpty()) {
+                        JSONObject secret = resp.optJSONObject("client_secret");
+                        token = secret != null ? secret.optString("value") : "";
+                    }
                     result = token.isEmpty() ? "{\"error\":\"no token in response\"}" : ("{\"token\":" + JSONObject.quote(token) + "}");
                 } catch (Exception e) {
                     result = "{\"error\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
