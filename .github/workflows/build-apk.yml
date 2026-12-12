@@ -38,6 +38,12 @@ jobs:
           done
           chmod +x gradlew
 
+      - name: Restore persistent debug signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: bono-debug-keystore-v1
+
       - name: Build debug APK
         run: |
           for attempt in 1 2 3; do

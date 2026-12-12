@@ -85,8 +85,10 @@
 
   function newCountGame(target){
     var items=[];
+    var slots=[[0.14,0.30],[0.86,0.30],[0.14,0.72],[0.86,0.72],[0.50,0.18],[0.50,0.86],[0.28,0.18],[0.72,0.86],[0.28,0.86]];
     for(var i=0;i<target;i++){
-      items.push({x:(0.12+0.76*((i*0.37)%1)), y:(0.25+0.5*(((i*0.61)%1))), r:34, hit:false});
+      var s=slots[i%slots.length];
+      items.push({x:s[0], y:s[1], r:34, hit:false});
     }
     game={target:target, found:0, items:items};
     document.getElementById('score').textContent='⭐ 0/'+target;

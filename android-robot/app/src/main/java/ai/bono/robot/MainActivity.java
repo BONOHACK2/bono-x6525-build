@@ -294,7 +294,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
             @Override public void onBufferReceived(byte[] b) {}
             @Override public void onEndOfSpeech() { currentState = "thinking"; setState("thinking"); }
-            @Override public void onError(int e) { currentState = "idle"; setState("idle"); }
+            @Override public void onError(int e) {
+                currentState = "idle"; setState("idle");
+                ui.post(() -> Toast.makeText(MainActivity.this,
+                        "Speech error code=" + e + " (engine may be missing on this Go build)", Toast.LENGTH_LONG).show());
+            }
             @Override public void onResults(Bundle r) {
                 ArrayList<String> m = r.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                 currentState = "thinking"; setState("thinking");
@@ -313,8 +317,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             return;
         }
         if (tts != null) tts.stop();
-        if (recognizer == null) {
-            Toast.makeText(this, "Speech recognition unavailable — type instead", Toast.LENGTH_LONG).show();
+        if (recognizer == null || !SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, "⚠ Voice recognition engine missing on this device (Android Go). Typing works; voices will use cloud STT once an AI provider is configured.", Toast.LENGTH_LONG).show();
+            captionMicFallback();
             return;
         }
         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -327,6 +332,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    private void captionMicFallback() {
+        setCaption("🎤 المايك خدام، ولكن التعرّف الصوتي ما كاينش فهاد الجهاز (Go). كتب النص ديالك هنا لتحت.");
+    }
+
     // ---------- Camera still capture (vision into conversation) ----------
     private void capturePhoto() {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -335,6 +344,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             return;
         }
         Toast.makeText(this, "📷 Looking…", Toast.LENGTH_SHORT).show();
+        android.os.HandlerThread camThread = new android.os.HandlerThread("bono-cam");
+        camThread.start();
+        final android.os.Handler camHandler = new android.os.Handler(camThread.getLooper());
         new Thread(() -> {
             try {
                 CameraManager cm = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
@@ -361,7 +373,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         });
                     }
                     try { reader.close(); } catch (Exception ignored) {}
-                }, new Handler(Looper.getMainLooper()));
+                }, camHandler);
                 cm.openCamera(useId, new CameraDevice.StateCallback() {
                     @Override public void onOpened(CameraDevice device) {
                         try {
@@ -374,17 +386,19 @@ public class MainActivity extends Activity implements SensorEventListener {
                                             try { s.capture(b.build(), null, null); } catch (Exception ignored) {}
                                         }
                                         @Override public void onConfigureFailed(CameraCaptureSession s) {}
-                                    }, null);
-                            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                                    }, camHandler);
+                            camHandler.postDelayed(() -> {
                                 try { device.close(); } catch (Exception ignored) {}
+                                try { camThread.quitSafely(); } catch (Exception ignored2) {}
                             }, 2500);
                         } catch (Exception ignored) {}
                     }
                     @Override public void onDisconnected(CameraDevice d) { d.close(); }
                     @Override public void onError(CameraDevice d, int e) { d.close(); }
-                }, null);
+                }, camHandler);
             } catch (Exception e) {
-                ui.post(() -> Toast.makeText(this, "Camera error", Toast.LENGTH_SHORT).show());
+                android.util.Log.e("BONO", "camera capture failed", e);
+                ui.post(() -> Toast.makeText(this, "Camera error: " + e.getMessage(), Toast.LENGTH_LONG).show());
             }
         }).start();
     }
