@@ -183,6 +183,8 @@ class MainActivity : ComponentActivity() {
         val memoryDb = MemoryDb(applicationContext).also { it.importLegacyNotes(settings.memoryNotes()) }
         val contextMgr = ContextManager(workspace, settings)
         val scheduler = Scheduler(workspace, settings)
+        val workflows = WorkflowEngine(workspace, settings, memoryDb).also { it.init() }
+        scheduler.workflows = workflows
         val agent = AgentCore(workspace, settings).also { it.init() }
         gemini = if (settings.provider == "gemini") {
             GeminiLive(
@@ -197,6 +199,7 @@ class MainActivity : ComponentActivity() {
                 it.memoryDb = memoryDb
                 it.contextManager = contextMgr
                 it.scheduler = scheduler
+                it.workflows = workflows
             }
         }
         scheduler.start(agent) { text -> gemini.tell("(A scheduled thing is due: )") }

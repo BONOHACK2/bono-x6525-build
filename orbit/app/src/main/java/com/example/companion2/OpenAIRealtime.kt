@@ -94,6 +94,7 @@ class OpenAIRealtime(
     @Volatile var memoryDb: MemoryDb? = null
     @Volatile var contextManager: ContextManager? = null
     @Volatile var scheduler: Scheduler? = null
+    @Volatile var workflows: WorkflowEngine? = null
 
     override fun tell(text: String): Boolean {
         val ws = socket ?: return false
@@ -710,6 +711,24 @@ class OpenAIRealtime(
                     if (socket == ws) functionOutput(ws, callId, result)
                 }
             }
+            "workflow_create" -> {
+                val w = workflows
+                val result = if (w == null) "Workflow engine isn't available right now."
+                    else w.create(args.optString("name", "Workflow"), args.optString("objective"), args.optString("stepsJson", "[]"))
+                        .let { "Created workflow '${it.optString("name")}' (${it.optString("id")}) with ${it.optJSONArray("steps")?.length() ?: 0} steps. Ask me to run it." }
+                functionOutput(ws, callId, result)
+            }
+            "workflow_list" -> functionOutput(ws, callId, workflows?.describe() ?: "Workflow engine isn't available.", resume = false)
+            "workflow_run" -> {
+                val w = workflows
+                val run = w?.startRun(args.optString("id"))
+                functionOutput(ws, callId, if (run == null) "No such workflow." else "Started run ${run.optString("runId")} of '${run.optString("name")}'. It runs in the background; ask workflow_status anytime.")
+            }
+            "workflow_status" -> functionOutput(ws, callId, workflows?.statusText(args.optString("id")) ?: "Workflow engine isn't available.", resume = false)
+            "workflow_pause" -> functionOutput(ws, callId, if (workflows?.pause(args.optString("id")) == true) "Paused." else "No such run.", resume = false)
+            "workflow_resume" -> functionOutput(ws, callId, if (workflows?.resume(args.optString("id")) == true) "Resumed." else "No such run.")
+            "workflow_cancel" -> functionOutput(ws, callId, if (workflows?.cancel(args.optString("id")) == true) "Cancelled." else "No such run.", resume = false)
+            "workflow_delete" -> functionOutput(ws, callId, if (workflows?.delete(args.optString("id")) == true) "Deleted." else "No such workflow.", resume = false)
             "cron_add" -> {
                 val s = scheduler
                 val expr = args.optString("cron").trim()
@@ -1168,6 +1187,17 @@ class OpenAIRealtime(
         tools.put(fn("heartbeat_configure", "Turn the heartbeat on/off and set its interval in minutes.",
             JSONObject().put("enabled", JSONObject().put("type", "boolean"))
                 .put("minutes", JSONObject().put("type", "number")), listOf()))
+        tools.put(fn("workflow_create", "Create a reusable multi-step workflow. stepsJson is a JSON array of steps: [{id,type,prompt,webSearch?,conditionContains?}] where type is ai, memory_search, memory_note, or task. Steps run sequentially; each step's output feeds the next.",
+            JSONObject().put("name", JSONObject().put("type", "string"))
+                .put("objective", JSONObject().put("type", "string"))
+                .put("stepsJson", JSONObject().put("type", "string")), listOf("name", "objective", "stepsJson")))
+        cmd("workflow_list", "List workflow definitions from the real registry.")
+        f1("workflow_run", "Start a run of a workflow by id. Runs in the background with checkpoints.", "id", "string", "Workflow id prefix.")
+        f1("workflow_status", "Report a workflow run's real state and last output by run id (empty = latest).", "id", "string", "Run id prefix or empty.")
+        f1("workflow_pause", "Pause a running workflow run by id.", "id", "string", "Run id prefix.")
+        f1("workflow_resume", "Resume a paused workflow run by id.", "id", "string", "Run id prefix.")
+        f1("workflow_cancel", "Cancel a workflow run by id.", "id", "string", "Run id prefix.")
+        f1("workflow_delete", "Delete a workflow definition by id.", "id", "string", "Workflow id prefix.")
         cmd("context_status", "Report actual context usage (estimated tokens, budget, compactions) when asked.")
         cmd("context_compact", "Compact/summarize the conversation context when the person asks ('Compact your context', 'clear your memory of this chat'). Keeps a durable summary for future sessions.")
         f1("memory_search", "Search long-term memory for facts/preferences relevant to what the person is asking. Use before answering questions about what you remember.", "query", "string", "Words to search for.")

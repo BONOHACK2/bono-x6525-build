@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
 class Scheduler(private val workspace: Workspace, private val settings: Settings) {
     private val file: File get() = File(File(workspace.dir, "config").apply { mkdirs() }, "cron.json")
     @Volatile private var runningThread = false
+    @Volatile var workflows: WorkflowEngine? = null
     @Volatile var lastHeartbeatAt = ""
         private set
 
@@ -161,6 +162,7 @@ class Scheduler(private val workspace: Workspace, private val settings: Settings
             val action = o.optString("action")
             try {
                 when {
+                    action.startsWith("workflow:") -> workflows?.startRun(action.removePrefix("workflow:").trim())
                     action.startsWith("remind:") -> settings.addReminder(
                         System.currentTimeMillis() + 1000, action.removePrefix("remind:").trim())
                     agent != null -> agent.start(action)
