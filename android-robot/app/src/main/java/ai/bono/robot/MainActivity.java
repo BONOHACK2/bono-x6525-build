@@ -294,7 +294,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         List<String> want = new ArrayList<>();
         String[] all = {
             Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.BLUETOOTH_CONNECT
+            Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.MODIFY_AUDIO_SETTINGS
         };
         for (String p : all) {
             if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) want.add(p);
@@ -312,7 +312,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface public void mintRealtimeToken() {
             try {
                 android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                if (am != null) am.setMode(android.media.AudioManager.MODE_NORMAL);
+                if (am != null) am.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
             } catch (Exception ignored) {}
             new Thread(() -> {
                 String result;
