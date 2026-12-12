@@ -582,7 +582,7 @@ public class AgentCore {
         return id;
     }
 
-    /** Minimal 5-field cron: min hour dom month dow; supports *, */n, a-b, lists. */
+    /** Minimal 5-field cron: min hour dom month dow; supports star, star-slash-step, ranges, lists. */
     public static long nextCronRun(String cron, long fromMs) {
         try {
             String[] f = cron.trim().split("\\s+");
