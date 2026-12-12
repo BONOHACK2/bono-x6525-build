@@ -168,7 +168,8 @@ public class MainActivity extends Activity implements SensorEventListener {
                 js("window.BONO_STATE&&BONO_STATE('idle')");
             }
         });
-        web.loadUrl("file:///android_asset/world.html");
+        startAssetServer();
+        web.loadUrl("http://127.0.0.1:8765/world.html");
         root.addView(web);
 
         LinearLayout bar = new LinearLayout(this);
@@ -215,6 +216,71 @@ public class MainActivity extends Activity implements SensorEventListener {
         b.setOnClickListener(cb);
         parent.addView(b, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+
+    // Localhost-only asset server: Three-Live sandbox requires http(s)/blob
+    // engine URLs (file:// rejected). Binds 127.0.0.1 exclusively.
+    private java.net.ServerSocket assetServer;
+    private volatile boolean assetServerRunning = false;
+
+    private void startAssetServer() {
+        if (assetServerRunning) return;
+        new Thread(() -> {
+            try {
+                assetServer = new java.net.ServerSocket(8765, 8, java.net.InetAddress.getByName("127.0.0.1"));
+                assetServerRunning = true;
+                android.util.Log.i("BONO", "local asset server on 127.0.0.1:8765");
+                while (assetServerRunning) {
+                    final java.net.Socket sock;
+                    try { sock = assetServer.accept(); } catch (Exception e) { break; }
+                    new Thread(() -> serveAsset(sock)).start();
+                }
+            } catch (Exception e) {
+                android.util.Log.e("BONO", "asset server failed", e);
+            }
+        }).start();
+    }
+
+    private void serveAsset(java.net.Socket sock) {
+        try {
+            java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(sock.getInputStream(), "UTF-8"));
+            String reqLine = br.readLine();
+            String path = "/";
+            if (reqLine != null && reqLine.contains(" ")) {
+                String[] parts = reqLine.split(" ");
+                if (parts.length > 1) path = parts[1];
+            }
+            while (br.readLine() != null && br.ready()) { /* drain headers */ }
+            String asset = path.equals("/") ? "world.html" : path.substring(1);
+            if (asset.contains("..")) asset = "world.html";
+            String type = asset.endsWith(".js") ? "application/javascript"
+                    : asset.endsWith(".html") ? "text/html; charset=utf-8"
+                    : asset.endsWith(".txt") ? "text/plain; charset=utf-8"
+                    : "application/octet-stream";
+            java.io.InputStream in = getAssets().open(asset);
+            OutputStream out = sock.getOutputStream();
+            byte[] data = readAll(in);
+            in.close();
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: " + type
+                    + "\r\nContent-Length: " + data.length
+                    + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+            out.write(head.getBytes("UTF-8"));
+            out.write(data);
+            out.flush();
+            sock.close();
+        } catch (Exception e) {
+            try { sock.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private byte[] readAll(java.io.InputStream in) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+        return bos.toByteArray();
     }
 
     private void hideSystemUi() {
