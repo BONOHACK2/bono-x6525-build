@@ -331,7 +331,7 @@ class OpenAIRealtime(
         } else if (level > settings.voiceThreshold) {
             lastHeard = now
         }
-        val quietLimit = maxOf(settings.quietTimeout * 1000, 600_000L)
+        val quietLimit = maxOf(settings.quietTimeout * 1000f, 600_000f).toLong()
         if (now - lastActivity > quietLimit) {
             stop("Ended after a long quiet spell · $TAP_HINT")
             return
