@@ -177,6 +177,10 @@ class MainActivity : ComponentActivity() {
         ConvoLog.init(filesDir)
         ConvoLog.enabled = settings.convoLogOn
         // Test builds may fall back to your own key from local.properties; published builds never do
+        // Agent workspace + runtime (persistent files under filesDir/workspace).
+        // Created before the provider so instructions/tools can use it.
+        val workspace = Workspace(applicationContext, settings).also { it.ensure() }
+        val agent = AgentCore(workspace, settings).also { it.init() }
         gemini = if (settings.provider == "gemini") {
             GeminiLive(
                 settings,
@@ -184,7 +188,10 @@ class MainActivity : ComponentActivity() {
                 getSystemService(AudioManager::class.java)
             )
         } else {
-            OpenAIRealtime(settings, getSystemService(AudioManager::class.java))
+            OpenAIRealtime(settings, getSystemService(AudioManager::class.java)).also {
+                it.workspace = workspace
+                it.agent = agent
+            }
         }
         cameraExecutor = Executors.newSingleThreadExecutor()
 

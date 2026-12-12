@@ -87,6 +87,8 @@ class OpenAIRealtime(
     @Volatile override var onRemindersChanged: (() -> Unit)? = null
     @Volatile override var onMusic: ((String, JSONObject) -> String)? = null
     @Volatile override var onWeather: ((String, JSONObject) -> String)? = null
+    @Volatile var agent: AgentCore? = null
+    @Volatile var workspace: Workspace? = null
 
     override fun tell(text: String): Boolean {
         val ws = socket ?: return false
@@ -632,6 +634,30 @@ class OpenAIRealtime(
                 if (month in 1..12 && day in 1..31) settings.birthday = String.format(Locale.US, "%02d-%02d", month, day)
                 functionOutput(ws, callId, "ok", resume = false)
             }
+            "agent_task_start" -> {
+                val a = agent
+                val result = if (a == null) "Agent runtime isn't available right now."
+                    else a.start(args.optString("objective")).let { "Started task ${it.optString("id")}. It runs in the background; I'll report when it's done." }
+                functionOutput(ws, callId, result)
+            }
+            "agent_task_status" -> {
+                val a = agent
+                functionOutput(ws, callId, a?.statusText(args.optString("id")) ?: "Agent runtime isn't available right now.")
+            }
+            "agent_task_cancel" -> {
+                val a = agent
+                val id = args.optString("id")
+                val ok = a != null && (id.isNotBlank() && a.cancel(id) || id.isBlank() && a.list(1).firstOrNull()?.let { a.cancel(it.optString("id")) } == true)
+                functionOutput(ws, callId, if (ok) "Cancelled." else "No running task with that id.")
+            }
+            "memory_note" -> {
+                val note = args.optString("note").trim()
+                if (note.isNotEmpty()) {
+                    settings.addMemory(note)
+                    workspace?.appendTodayMemory(note)
+                }
+                functionOutput(ws, callId, "ok", resume = false)
+            }
             else -> {
                 onCommand?.invoke(name, args)
                 functionOutput(ws, callId, "ok", resume = false)
@@ -877,6 +903,7 @@ class OpenAIRealtime(
                 recent.forEach { append("\n- $it") }
             }
         }
+        workspace?.contextForInstructions()?.takeIf { it.isNotBlank() }?.let { append(it) }
         val extra = extraContext()
         if (extra.isNotBlank()) append("\n\n$extra")
         if (settings.innerLifeOn) {
@@ -990,6 +1017,10 @@ class OpenAIRealtime(
             listOf("what")))
         tools.put(fn("cancel_reminder", "Cancel a reminder or timer when the person asks.",
             oneProp("what", "string", "Words from the reminder to cancel, or \"all\"."), listOf("what")))
+        f1("agent_task_start", "Start a background agent task for multi-step work (research, comparisons, long investigations). It keeps running while we talk; check with agent_task_status.", "objective", "string", "What to work on, in one sentence.")
+        f1("agent_task_status", "Report the real state of agent tasks (running, done, failed) when the person asks what you're doing or for a task result.", "id", "string", "Task id prefix, or empty for the latest.")
+        f1("agent_task_cancel", "Cancel a running agent task when asked.", "id", "string", "Task id, or empty for the latest running one.")
+        f1("memory_note", "Save a durable note about the owner (preference, fact, plan) to long-term memory. Short one line. Never save guesses.", "note", "string", "The note, e.g. 'Prefers Darija answers, mornings free after 9'.")
         cmd("go_to_sleep", "Go to sleep when the person asks you to or says goodnight (eyes closed, microphone off; you wake up by yourself when you see them come back). Say a short goodnight first.")
         cmd("privacy_mode", "Go into privacy mode, with the camera and microphone fully off until they double-tap you, when they ask for privacy or to stop watching and listening. Say a short, understanding goodbye first.")
         cmd("end_conversation", "Stop listening when the person says goodbye or that they're done talking. Say a short goodbye first.")
