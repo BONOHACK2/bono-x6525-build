@@ -58,7 +58,20 @@ class MainActivity : ComponentActivity() {
     private val tracker = FaceTracker()
     private val mic = Microphone()
     private lateinit var settings: Settings
-    private lateinit var gemini: GeminiLive
+    private lateinit var gemini: AiProvider
+
+    // InnerLife's daily homework: Responses API (with web search) on OpenAI,
+    // Gemini generateContent on the fallback provider.
+    private fun homeworkAsk(prompt: String, withSearch: Boolean): String? {
+        return if (settings.provider == "gemini") {
+            GeminiText.ask(gemini.key(), prompt, withSearch)
+        } else {
+            val r = ResponsesClient.ask(settings.openaiKey.trim(), settings.openaiModel.trim(), prompt, webSearch = withSearch)
+            settings.openaiTokensIn = ((settings.openaiTokensIn.toLongOrNull() ?: 0) + r.inputTokens).toString()
+            settings.openaiTokensOut = ((settings.openaiTokensOut.toLongOrNull() ?: 0) + r.outputTokens).toString()
+            r.text
+        }
+    }
     private lateinit var wake: WakeWord
     private lateinit var life: InnerLife
     private lateinit var neck: Neck
@@ -164,11 +177,15 @@ class MainActivity : ComponentActivity() {
         ConvoLog.init(filesDir)
         ConvoLog.enabled = settings.convoLogOn
         // Test builds may fall back to your own key from local.properties; published builds never do
-        gemini = GeminiLive(
-            settings,
-            if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else "",
-            getSystemService(AudioManager::class.java)
-        )
+        gemini = if (settings.provider == "gemini") {
+            GeminiLive(
+                settings,
+                if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else "",
+                getSystemService(AudioManager::class.java)
+            )
+        } else {
+            OpenAIRealtime(settings, getSystemService(AudioManager::class.java))
+        }
         cameraExecutor = Executors.newSingleThreadExecutor()
 
         // Watches the phone's temperature (checked below)
@@ -194,7 +211,7 @@ class MainActivity : ComponentActivity() {
         agents.start()
 
         // Its own life: a little homework on its hobby once a day (checked below)
-        life = InnerLife(settings) { gemini.key() }
+        life = InnerLife(settings) { gemini.key() } { prompt, search -> homeworkAsk(prompt, search) }
 
         // The neck (pan/tilt stand over Bluetooth). Its moves are worked out even with no neck
         // connected, so they can be watched on the Neck tab.
@@ -290,7 +307,7 @@ class MainActivity : ComponentActivity() {
                     // soon as it's connected ("Orby, what time is it?" in one go)
                     val now = System.currentTimeMillis()
                     sounds.repliedAt = now + 2000  // no "listening" chime over you as it connects
-                    if (settings.wakeReply) replies.prepareReplies(gemini.key(), settings.voice)
+                    if (settings.wakeReply) replies.prepareReplies(settings.apiKey.ifBlank { if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else "" }, settings.voice)
                     gemini.start(fromWakeWord = true, fastEar = wake.fastEarActive)
                     // It only says "Yes?" if you pause after its name (see checkReply)
                     replyLoud = 0
@@ -300,7 +317,7 @@ class MainActivity : ComponentActivity() {
         }
         if (settings.wakeWordOn) wake.prepare()
         // Record the quick replies ("Yes?") in Orbit's voice, if they aren't on the phone yet
-        if (settings.wakeWordOn && settings.wakeReply) replies.prepareReplies(gemini.key(), settings.voice)
+        if (settings.wakeWordOn && settings.wakeReply) replies.prepareReplies(settings.apiKey.ifBlank { if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else "" }, settings.voice)
 
         // "What am I holding?": hand the next camera frame to Gemini as a photo.
         // If no frame comes (the camera is off), give up after 3 seconds.
@@ -342,7 +359,7 @@ class MainActivity : ComponentActivity() {
                 checkCalendar()
                 // Quick replies ("Yes?"): record them as soon as the wake word is on (cheap once done)
                 if (settings.wakeWordOn && settings.wakeReply && !gemini.active) {
-                    replies.prepareReplies(gemini.key(), settings.voice)
+                    replies.prepareReplies(settings.apiKey.ifBlank { if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else "" }, settings.voice)
                 }
                 maybeDaydream()
                 // Is there a newer Orbit? (once a day, on its own thread)
@@ -1442,7 +1459,7 @@ class MainActivity : ComponentActivity() {
             lastAgentSpeech = now
             player.duck()
             maybeCalledAt = now + 6000  // keeps the music down while it speaks
-            replies.say(gemini.key(), settings.voice, AgentNews.spoken(news, away))
+            replies.say(settings.apiKey.ifBlank { if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else "" }, settings.voice, AgentNews.spoken(news, away))
         }
     }
 

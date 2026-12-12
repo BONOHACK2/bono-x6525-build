@@ -56,7 +56,7 @@ private const val HALF_VIEW_Y = 26f
 class Neck(
     private val settings: Settings,
     private val tracker: FaceTracker,
-    private val gemini: GeminiLive,
+    private val gemini: AiProvider,
     val link: NeckLink
 ) {
     // Which way a voice comes from (a test for now: Settings → Neck)

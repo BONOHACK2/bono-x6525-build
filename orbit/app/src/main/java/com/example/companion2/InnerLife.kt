@@ -10,7 +10,7 @@ import org.json.JSONObject
 // write a short journal entry about it. Its hobby and journal are kept on the phone and
 // shared with it at the start of each conversation, so it can tell you what it's been up to.
 // Interests can drift over time, and you can suggest a new hobby in conversation.
-class InnerLife(private val settings: Settings, private val currentKey: () -> String) {
+class InnerLife(private val settings: Settings, private val currentKey: () -> String, private val askText: (String, Boolean) -> String? = { p, s -> GeminiText.ask(currentKey(), p, s) }) {
     @Volatile var status = ""        // shown on the Memory tab
     @Volatile private var working = false
 
@@ -26,15 +26,15 @@ class InnerLife(private val settings: Settings, private val currentKey: () -> St
         if (working) return
         val key = currentKey()
         if (key.isBlank()) {
-            status = "Needs a Gemini API key first"
+            status = "Needs an API key first"
             return
         }
         working = true
         status = "Doing homework…"
         thread(name = "homework") {
             try {
-                val reply = GeminiText.ask(key, homeworkPrompt(), withSearch = true)
-                    ?: GeminiText.ask(key, homeworkPrompt(), withSearch = false)  // search not allowed
+                val reply = askText(homeworkPrompt(), true)
+                    ?: askText(homeworkPrompt(), false)  // search not allowed
                     ?: throw IllegalStateException("no answer from Gemini")
                 val json = JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1))
                 val hobby = json.optString("hobby").trim()

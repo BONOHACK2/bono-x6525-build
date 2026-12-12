@@ -9,7 +9,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import kotlin.concurrent.thread
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
@@ -139,7 +142,7 @@ private val SECTIONS = listOf(
 fun SettingsScreen(
     settings: Settings,
     mic: Microphone,
-    gemini: GeminiLive,
+    gemini: AiProvider,
     wake: WakeWord,
     life: InnerLife,
     neck: Neck,
@@ -403,7 +406,7 @@ fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
 
 // The voices as a grid of cards: tap one to choose it and hear it say hello
 @Composable
-fun VoicePicker(settings: Settings, gemini: GeminiLive) {
+fun VoicePicker(settings: Settings, gemini: AiProvider) {
     val context = LocalContext.current
     val samples = remember { VoiceSamples(context.applicationContext) }
     DisposableEffect(Unit) { onDispose { samples.stop() } }
@@ -441,7 +444,11 @@ fun VoicePicker(settings: Settings, gemini: GeminiLive) {
                         .border(1.dp, if (chosen) Accent else Hairline, RoundedCornerShape(16.dp))
                         .clickable {
                             settings.voice = name
-                            samples.play(gemini.key(), name, settings.companionName)
+                            // Voice samples are Gemini recordings: use the Gemini key
+                            // (in settings, or the debug fallback), not the active provider's.
+                            val gk = settings.apiKey.ifBlank { BuildConfig.GEMINI_API_KEY }
+                            if (gk.isNotBlank()) samples.play(gk, name, settings.companionName)
+                            else problem = "Voice samples need a Gemini key (below)"
                         }
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -489,7 +496,7 @@ fun VoicePicker(settings: Settings, gemini: GeminiLive) {
 
 // Entering and testing the Gemini key (settings, and the welcome setup)
 @Composable
-fun KeySetup(settings: Settings, gemini: GeminiLive) {
+fun KeySetup(settings: Settings, gemini: AiProvider) {
     val links = LocalUriHandler.current
     val context = LocalContext.current
     var showKey by remember { mutableStateOf(false) }
@@ -536,6 +543,67 @@ fun KeySetup(settings: Settings, gemini: GeminiLive) {
                 "Published versions won't have it.",
             color = Muted
         )
+    }
+    OpenAISetup(settings)
+}
+
+// OpenAI (the default provider): key/model/voice live only on this device,
+// sealed in the Keystore (SecretBox) — never in the APK or a repo.
+@Composable
+fun OpenAISetup(settings: Settings) {
+    var showKey by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    Text("OpenAI (default voice)", color = Accent, fontSize = 16.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { settings.provider = "openai" }, enabled = settings.provider != "openai") { Text("OpenAI") }
+        OutlinedButton(onClick = { settings.provider = "gemini" }, enabled = settings.provider != "gemini") { Text("Gemini fallback") }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = settings.openaiKey,
+            onValueChange = { settings.openaiKey = it.trim() },
+            singleLine = true,
+            placeholder = { Text("Paste your OpenAI key (starts with sk-)") },
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = settings.openaiModel,
+            onValueChange = { settings.openaiModel = it.trim() },
+            singleLine = true,
+            label = { Text("Realtime model") },
+            modifier = Modifier.weight(1f)
+        )
+        OutlinedTextField(
+            value = settings.openaiVoice,
+            onValueChange = { settings.openaiVoice = it.trim() },
+            singleLine = true,
+            label = { Text("Voice") },
+            modifier = Modifier.weight(0.6f)
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = {
+            result = "Testing…"
+            val k = settings.openaiKey
+            thread(name = "openai-validate") {
+                ResponsesClient.validate(k) { msg ->
+                    Handler(Looper.getMainLooper()).post { result = msg }
+                }
+            }
+        }, enabled = settings.openaiKey.isNotBlank()) { Text("Test OpenAI key") }
+        Text(result, color = if (result.startsWith("✓")) Accent else Color.Gray)
+    }
+    val tin = settings.openaiTokensIn.toLongOrNull() ?: 0
+    val tout = settings.openaiTokensOut.toLongOrNull() ?: 0
+    if (tin + tout > 0) {
+        Text("OpenAI tokens used so far: $tin in / $tout out", color = Muted)
+    }
+    if (settings.provider == "openai" && settings.openaiKey.isBlank()) {
+        Text("No OpenAI key yet — Orbit can't talk until you add one (or switch to Gemini above).", color = Accent)
     }
 }
 
@@ -825,7 +893,7 @@ fun ApplianceSettings(settings: Settings) {
 }
 
 @Composable
-fun NeckSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFindScreen: () -> Unit) {
+fun NeckSettings(settings: Settings, neck: Neck, gemini: AiProvider, onFindScreen: () -> Unit) {
     // Live view of what the neck is doing, refreshed 10 times a second
     var status by remember { mutableStateOf(neck.link.status) }
     var pan by remember { mutableFloatStateOf(neck.pan) }
@@ -972,7 +1040,7 @@ fun NeckSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFindScree
 
 // "Your screen": show Orbit where your computer screen is, so it can turn and look at it
 @Composable
-fun ScreenSpotSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFindScreen: () -> Unit) {
+fun ScreenSpotSettings(settings: Settings, neck: Neck, gemini: AiProvider, onFindScreen: () -> Unit) {
     var aiming by remember { mutableStateOf(false) }
     var aim by remember { mutableStateOf(settings.screenPan to settings.screenTilt) }
     var view by remember { mutableStateOf<ImageBitmap?>(null) }

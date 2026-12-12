@@ -58,8 +58,8 @@ class GeminiLive(
     private val settings: Settings,
     private val fallbackKey: String,
     audio: AudioManager
-) {
-    @Volatile var status = TAP_HINT
+) : AiProvider {
+    @Volatile override var status = TAP_HINT
     private val client = OkHttpClient.Builder()
         .readTimeout(0, TimeUnit.MILLISECONDS)  // conversations stay open
         .pingInterval(20, TimeUnit.SECONDS)
@@ -88,11 +88,11 @@ class GeminiLive(
     @Volatile private var notesAtStart: List<String> = emptyList()
 
     // What Orbit is saying, as text, for captions (cleared when a new reply starts)
-    @Volatile var caption = ""
+    @Volatile override var caption = ""
     // What was said in this conversation, as text ("Them: …" / "Orbit: …"), for the diary
     private val transcript = StringBuilder()
     private var transcriptSpeaker = ""
-    @Volatile var captionAt = 0L
+    @Volatile override var captionAt = 0L
     @Volatile private var replyFinished = true
 
     // The latest expression Gemini asked for, and when
@@ -100,12 +100,12 @@ class GeminiLive(
     @Volatile private var expressionAt = 0L
     @Volatile private var expressionMs = EXPRESSION_MS
 
-    val active get() = (socket != null && !warm) || retryPending
+    override val active get() = (socket != null && !warm) || retryPending
     // Opening a conversation, not ready to talk yet (the eyes already look attentive)
     val connecting get() = socket != null && !ready && !warm
     @Volatile private var connectStartedAt = 0L
     // How long it's been connecting (ms), or 0 when it isn't
-    fun connectingFor() = if (connecting) System.currentTimeMillis() - connectStartedAt else 0L
+    override fun connectingFor() = if (connecting) System.currentTimeMillis() - connectStartedAt else 0L
     // A dropped connection being tried again automatically (a couple of times at most)
     @Volatile private var retryPending = false
     @Volatile private var retries = 0
@@ -113,36 +113,36 @@ class GeminiLive(
     private fun currentKey() = settings.apiKey.trim().ifBlank { fallbackKey.trim() }
 
     // The key in use (from settings, or local.properties in test builds), for other Gemini calls
-    fun key() = currentKey()
+    override fun key() = currentKey()
 
-    fun hasKey() = currentKey().isNotBlank()
+    override fun hasKey() = currentKey().isNotBlank()
 
     // How loud Gemini's voice is right now (0..1)
-    fun voiceLevel() = speaker.level()
+    override fun voiceLevel() = speaker.level()
 
     // True while Orbit is talking
-    fun speaking() = speaker.busy()
+    override fun speaking() = speaker.busy()
 
     // Voice commands Gemini passes on (go to sleep, end the conversation, volume, greeting).
     // Called on a background thread with the command's name and its inputs.
-    @Volatile var onCommand: ((String, JSONObject) -> Unit)? = null
+    @Volatile override var onCommand: ((String, JSONObject) -> Unit)? = null
 
     // Asks the camera for one photo. The photo (JPEG), or null if the camera can't give one,
     // is handed to the function it's given.
     // sharp = a bigger photo (for reading a screen)
-    @Volatile var onLook: ((Boolean, (ByteArray?) -> Unit) -> Unit)? = null
+    @Volatile override var onLook: ((Boolean, (ByteArray?) -> Unit) -> Unit)? = null
     // A photo of the computer screen: the back camera, when the screen spot was found with it
     // (set by MainActivity)
-    @Volatile var onScreenPhoto: (((ByteArray?) -> Unit) -> Unit)? = null
+    @Volatile override var onScreenPhoto: (((ByteArray?) -> Unit) -> Unit)? = null
 
     // Why it can't turn to look at the screen right now (null = it can). Set by MainActivity.
-    @Volatile var screenProblem: () -> String? = { "no neck" }
+    @Volatile override var screenProblem: () -> String? = { "no neck" }
 
     // Orbit Desk on your computer (set by MainActivity), for look_at_screen
-    @Volatile var desk: DeskLink? = null
+    @Volatile override var desk: DeskLink? = null
 
     // Extra background for the instructions (who's here, today's calendar…). Set by MainActivity.
-    @Volatile var extraContext: () -> String = { "" }
+    @Volatile override var extraContext: () -> String = { "" }
 
     // When it last failed to connect because there's no internet
     @Volatile var offlineAt = 0L
@@ -172,20 +172,20 @@ class GeminiLive(
     @Volatile private var readyAt = 0L
 
     // True when a neck is connected, so the camera can really tilt down to see the desk
-    @Volatile var canLookDown: () -> Boolean = { false }
+    @Volatile override var canLookDown: () -> Boolean = { false }
     // Whether it can see the person right now (face tracking), in words, and as yes/no
-    @Volatile var presence: () -> String = { "You don't know." }
-    @Volatile var seesThem: () -> Boolean = { false }
+    @Volatile override var presence: () -> String = { "You don't know." }
+    @Volatile override var seesThem: () -> Boolean = { false }
 
     // Called (on a background thread) when Gemini sets or cancels a reminder
-    @Volatile var onRemindersChanged: (() -> Unit)? = null
+    @Volatile override var onRemindersChanged: (() -> Unit)? = null
     // Music tools (play, control, what's on, sleep timer): name + args → what happened, in words
-    @Volatile var onMusic: ((String, JSONObject) -> String)? = null
+    @Volatile override var onMusic: ((String, JSONObject) -> String)? = null
     // Weather tools (get_weather, set_location): name + args → the answer, in words
-    @Volatile var onWeather: ((String, JSONObject) -> String)? = null
+    @Volatile override var onWeather: ((String, JSONObject) -> String)? = null
 
     // Gives it a message mid-conversation (e.g. a reminder that's due). False if none is open.
-    fun tell(text: String): Boolean {
+    override fun tell(text: String): Boolean {
         val ws = socket ?: return false
         ConvoLog.note("Orbit told Gemini: ${text.take(200)}")
         if (!ready) {
@@ -197,7 +197,7 @@ class GeminiLive(
     }
 
     // Works out what the conversation is doing, for the eyes
-    fun mood(): Mood {
+    override fun mood(): Mood {
         if (warm) return Mood.IDLE  // connected early, but no conversation yet
         // Still connecting. After a tap: look attentive straight away (the tap is the trigger, so
         // it should answer at once). After its name: stay calm until it's connected, then glide
@@ -218,14 +218,14 @@ class GeminiLive(
 
     // How far the eyes (and head) have eased from idle into listening, 0..1, after waking by name:
     // half a second from when it's connected, slow at the start and the end. 1 the rest of the time.
-    fun listeningGlide(now: Long = System.currentTimeMillis()): Float {
+    override fun listeningGlide(now: Long = System.currentTimeMillis()): Float {
         if (!wokenByName || !ready) return 1f
         val t = ((now - readyAt) / LISTEN_GLIDE_MS.toFloat()).coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
     }
 
     // The expression currently showing and how far through it is (0..1), or null
-    fun expression(): Pair<String, Float>? {
+    override fun expression(): Pair<String, Float>? {
         val name = expression ?: return null
         val progress = (System.currentTimeMillis() - expressionAt) / expressionMs.toFloat()
         return if (progress < 1f) name to progress else null
@@ -233,22 +233,22 @@ class GeminiLive(
 
     // Plays a sound in Orbit's voice straight away (its quick "Yes?"), through the same speaker
     // the conversation uses
-    fun sayNow(pcm: ByteArray) {
+    override fun sayNow(pcm: ByteArray) {
         muteUntil = System.currentTimeMillis() + pcm.size / 2 * 1000L / VoiceSamples.SAMPLE_RATE + 150
         speaker.play(pcm)
     }
 
     // "Shh": stop talking right now (the conversation stays open)
-    fun hush() {
+    override fun hush() {
         speaker.stop()
     }
 
     // Something's happening (e.g. it's looking around for the screen): don't end from the quiet
-    fun keepAlive() {
+    override fun keepAlive() {
         lastActivity = System.currentTimeMillis()
     }
 
-    fun showExpression(name: String, ms: Int = MOVE_MS[name] ?: EXPRESSION_MS) {
+    override fun showExpression(name: String, ms: Int = MOVE_MS[name] ?: EXPRESSION_MS) {
         expression = name
         expressionMs = ms
         expressionAt = System.currentTimeMillis()
@@ -259,7 +259,7 @@ class GeminiLive(
     // on once it's connected, so you can say it all in one go ("Orby, what time is it?").
     // `fastEar`: its own wake word model fires ~70 ms after the name ends, so only 100 ms is
     // skipped (the very end of the name); the speech recognizer is later, 200 ms.
-    fun start(greet: String? = null, fromWakeWord: Boolean = false, fastEar: Boolean = true) {
+    override fun start(greet: String? = null, fromWakeWord: Boolean = false, fastEar: Boolean = true) {
         if (socket != null) {
             // Already connected early: this conversation takes it over
             if (warm && fromWakeWord && greet == null) claimWarm(fastEar)
@@ -321,7 +321,7 @@ class GeminiLive(
 
     // Opens the connection a moment early (see `warm`). At most once every 20 seconds, and only
     // when nothing else is going on. Closes again after 4 seconds unless its name comes.
-    fun prewarm() {
+    override fun prewarm() {
         val now = System.currentTimeMillis()
         if (!settings.connectEarly || socket != null || retryPending || now - lastWarmAt < 20_000) return
         val apiKey = currentKey()
@@ -395,7 +395,7 @@ class GeminiLive(
         else -> "It started by itself: ${greet.trim().removePrefix("(").take(120)}"
     }
 
-    fun stop(why: String = TAP_HINT) {
+    override fun stop(why: String = TAP_HINT) {
         if ((socket != null && !warm) || retryPending) ConvoLog.end(why)
         warm = false
         writeDiary()
@@ -493,7 +493,7 @@ class GeminiLive(
     }
 
     // Called with each 50 ms of your voice
-    fun sendSound(sound: ByteArray, level: Float) {
+    override fun sendSound(sound: ByteArray, level: Float) {
         if (warm) return  // only connected early: nothing is sent unless its name comes
         if (System.currentTimeMillis() < muteUntil) return  // its own "Yes?"
         if (!ready) {

@@ -118,6 +118,12 @@ class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("companion_settings", Context.MODE_PRIVATE)
 
     var apiKey by secret("apiKey")                    // sealed with the Keystore; blank = local.properties key
+    var provider by text("provider", "openai")        // "openai" (default) or "gemini" (fallback)
+    var openaiKey by secret("openaiKey")              // OpenAI API key, sealed with the Keystore, on-device only
+    var openaiModel by text("openaiModel", "gpt-realtime-2.1")  // Realtime model; editable in Settings
+    var openaiVoice by text("openaiVoice", "marin")   // Realtime voice name
+    var openaiTokensIn by text("openaiTokensIn", "0")   // lifetime input tokens (Realtime+Responses)
+    var openaiTokensOut by text("openaiTokensOut", "0") // lifetime output tokens
     var voice by text("voice", "Puck")
     var personality by text("personality", DEFAULT_PERSONALITY)
     var companionName by text("companionName", "Orbit")  // what it's called

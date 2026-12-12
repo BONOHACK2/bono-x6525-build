@@ -18,7 +18,7 @@ import kotlin.concurrent.thread
 class ScreenFinder(
     private val settings: Settings,
     private val neck: Neck,
-    private val gemini: GeminiLive,
+    private val gemini: AiProvider,
     private val backPhoto: ((ByteArray?) -> Unit) -> Unit  // one photo from the back camera
 ) {
     // Whether this search is using the back camera
@@ -32,7 +32,7 @@ class ScreenFinder(
         if (busy) return
         if (!settings.neckOn || !neck.link.connected) return done("my neck isn't connected")
         val key = gemini.key()
-        if (key.isBlank()) return done("I need a Gemini key for that")
+        if (key.isBlank()) return done("I need an API key for that")
         busy = true
         usingBack = settings.screenBackCamera
         thread(name = "find-screen") {
@@ -95,13 +95,14 @@ class ScreenFinder(
             }
         }
         if (photos.isEmpty()) return null
-        val answer = GeminiText.askAboutPhotos(
-            key,
-            "These photos were taken by a small desk robot turning its head to look around a " +
-                "room. $question Only choose a photo where you can clearly see a computer screen or " +
-                "monitor; never guess. Answer with just the photo number, or 0 if none clearly shows one.",
-            photos
-        ) ?: return null
+        val prompt = "These photos were taken by a small desk robot turning its head to look around a " +
+            "room. $question Only choose a photo where you can clearly see a computer screen or " +
+            "monitor; never guess. Answer with just the photo number, or 0 if none clearly shows one."
+        val answer = if (settings.provider == "openai") {
+            ResponsesClient.askAboutPhotos(key, settings.openaiModel.trim(), prompt, photos)
+        } else {
+            GeminiText.askAboutPhotos(key, prompt, photos)
+        } ?: return null
         val number = Regex("\\d+").find(answer)?.value?.toIntOrNull() ?: return null
         return taken.getOrNull(number - 1)
     }

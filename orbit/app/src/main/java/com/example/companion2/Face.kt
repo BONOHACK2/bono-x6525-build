@@ -130,7 +130,7 @@ class FaceTracker {
 fun Face(
     tracker: FaceTracker,
     mic: Microphone,
-    gemini: GeminiLive,
+    gemini: AiProvider,
     settings: Settings,
     neck: Neck,
     sounds: Sounds,

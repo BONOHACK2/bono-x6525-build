@@ -49,7 +49,7 @@ import androidx.compose.ui.unit.sp
 private class Step(val title: String, val text: String, val next: String = "Next")
 
 @Composable
-fun Welcome(settings: Settings, gemini: GeminiLive, onDone: () -> Unit) {
+fun Welcome(settings: Settings, gemini: AiProvider, onDone: () -> Unit) {
     val name = settings.companionName.ifBlank { "Orbit" }
     val steps = listOf(
         Step(

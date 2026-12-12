@@ -97,7 +97,7 @@ fun InfoCard(title: String, text: String, content: @Composable () -> Unit = {}) 
 fun OrbitPage(
     settings: Settings,
     mic: Microphone,
-    gemini: GeminiLive,
+    gemini: AiProvider,
     wake: WakeWord,
     life: InnerLife,
     sounds: Sounds,
@@ -815,7 +815,7 @@ private fun KnowWhosWho(settings: Settings, people: People) {
 @Composable
 fun DevicePage(
     settings: Settings,
-    gemini: GeminiLive,
+    gemini: AiProvider,
     heat: HeatWatch,
     neck: Neck,
     desk: DeskLink,
@@ -934,7 +934,7 @@ fun DevicePage(
 private class Check(val state: Int, val text: String)
 
 @Composable
-private fun StatusChecks(settings: Settings, gemini: GeminiLive, heat: HeatWatch, neck: Neck, player: MusicControl) {
+private fun StatusChecks(settings: Settings, gemini: AiProvider, heat: HeatWatch, neck: Neck, player: MusicControl) {
     val context = LocalContext.current
     var checks by remember { mutableStateOf(emptyList<Check>()) }
     LaunchedEffect(Unit) {
@@ -969,7 +969,7 @@ private fun StatusChecks(settings: Settings, gemini: GeminiLive, heat: HeatWatch
 }
 
 private fun statusChecks(
-    context: android.content.Context, settings: Settings, gemini: GeminiLive, heat: HeatWatch, neck: Neck, player: MusicControl
+    context: android.content.Context, settings: Settings, gemini: AiProvider, heat: HeatWatch, neck: Neck, player: MusicControl
 ): List<Check> {
     val list = mutableListOf<Check>()
     val allowed = { p: String ->
@@ -980,7 +980,8 @@ private fun statusChecks(
     val online = net?.getNetworkCapabilities(net.activeNetwork)
         ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     list += if (online) Check(1, "Internet") else Check(-1, "No internet: Orbit can't talk until it's back")
-    list += if (gemini.hasKey()) Check(1, "Gemini key added") else Check(-1, "No Gemini key yet (below)")
+    val providerLabel = if (settings.provider == "gemini") "Gemini" else "OpenAI"
+    list += if (gemini.hasKey()) Check(1, "$providerLabel key added") else Check(-1, "No $providerLabel key yet (below)")
     // Camera and microphone
     val camera = allowed(android.Manifest.permission.CAMERA)
     val microphone = allowed(android.Manifest.permission.RECORD_AUDIO)
