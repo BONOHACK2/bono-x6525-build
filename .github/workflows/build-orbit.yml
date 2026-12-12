@@ -1,0 +1,38 @@
+﻿name: Build Orbit baseline
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['orbit/**', '.github/workflows/build-orbit.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: orbit
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests and debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-debug-apk
+          path: orbit/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
