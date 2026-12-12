@@ -31,9 +31,9 @@ jobs:
           key: orbit-debug-keystore-v1
       - name: Generate debug keystore if missing
         run: |
-          mkdir -p orbit/ci-keys
-          if [ ! -f orbit/ci-keys/debug.keystore ]; then
-            keytool -genkeypair -v -keystore orbit/ci-keys/debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p ci-keys
+          if [ ! -f ci-keys/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ci-keys/debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
           fi
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
