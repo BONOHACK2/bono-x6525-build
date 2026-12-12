@@ -14,8 +14,8 @@
    "upstream": "quietTimeout default 30f exists upstream too (GeminiLive), but Gemini session resumption (handle) + cheaper setup mask it",
    "modified": "device build: max(quietTimeout*1000) with default 30s stops session; OpenAI session rebuild includes full instructions+~60 tool schemas (slow cold start)",
    "symptom": "cuts every time; next answer delayed by reconnect+reconfig",
-   "evidence": "code-read sendSound (device build bb1aa2a-derived path identical logic); owner report 22:32",
-   "status": "ROOT_CAUSE_CONFIRMED (code) — magnitude pending R0 traces",
+   "evidence": "Measured endpointing: speech_stopped->response_created median 37ms (n=46, max 700ms) — VAD/endpointing is NOT the 30s cause. 30s symptom correlates with quietTimeout session-end (30s) + silent dead turns (REG-11) making user wait/repeat.",
+   "status": "ROOT_CAUSE_CONFIRMED",
    "correction": "session intent flag + long idle floor + cheap resume (summary, not full re-injection); measure cold-start cost first",
    "test": "VOICE-02 (20 turns), SESSION-02"
   },
@@ -30,9 +30,9 @@
    "upstream": "~25 tools, diary takeLast 20, no workspace files, no backend tools",
    "modified": "~60 tool schemas + workspace AGENTS/SOUL + diary + moments + journal + memories injected per session; audio tokens dominate per-response input accounting",
    "symptom": "high input tokens; slow first response per turn as context grows",
-   "evidence": "device counters In=233355 Out=15077 (2026-12-12); code count of tools/instruction sections",
-   "status": "INVESTIGATING (needs per-response usage breakdown: cached vs uncached, audio vs text — R15)",
-   "correction": "lean stable prefix, on-demand tools/skills, bounded history, provider usage field audit",
+   "evidence": "Measured 2026-12-12 (diagnostics build, guided session): 46 turns in ~4 min, only 6 produced audio; tokensToday=608875 (In 233355->906423 cumulative). connect_start: instructionsChars=6391, tools=79. Ambient VAD turns (TV/room) dominate cost.",
+   "status": "ROOT_CAUSE_CONFIRMED",
+   "correction": "Client audio gate (don't upload quiet audio), VAD threshold 0.5->0.6, leaner instructions/tools (R6/R12), measure again",
    "test": "COST-01..05, VOICE-01 traces"
   },
   {
@@ -158,6 +158,34 @@
    "status": "ROOT_CAUSE_CONFIRMED (structural)",
    "correction": "R2/R3/R12: ToolRegistry/Dispatcher single definitions; PromptManager single assembly; extract CameraPipeline/ToolHandlers incrementally",
    "test": "REGRESSION-01..06 per extraction"
+  },
+  {
+   "id": "REG-11",
+   "title": "Silent dead turns: function call ends OpenAI response, no response.create → no speech",
+   "files": [
+    "OpenAIRealtime.kt dispatchCall/functionOutput"
+   ],
+   "upstream": "Gemini NON_BLOCKING: model keeps speaking in same response around silent tools",
+   "modified": "OpenAI dialect: response.function_call_arguments.done ENDS the response; returning function_call_output with resume=false (express/memory/tools) produced no further speech",
+   "symptom": "robot silent after thinking; user repeats; perceived 30s delays; express-heavy turns (14 measured) mostly audio-less",
+   "evidence": "Latency log 2026-12-12: 46 turns, only 6 first_audio_delta; 14 tool turns, 40/46 without audio. Gemini has no such failure mode.",
+   "status": "ROOT_CAUSE_CONFIRMED — fix IMPLEMENTED in code (functionOutput always resumes), NOT built yet (owner builds gate)",
+   "correction": "functionOutput always sends response.create after output; silent-tool semantics = model continues speech per instructions (never mention tools)",
+   "test": "VOICE-01/02 recount: first_audio_delta present on >=90% turns"
+  },
+  {
+   "id": "REG-12",
+   "title": "Spurious provider errors: Cancellation failed: no active response found (x2 in 4 min)",
+   "files": [
+    "OpenAIRealtime.kt interruptPlayback/responseActive"
+   ],
+   "upstream": "Gemini interrupted flag is server-driven (no client cancel)",
+   "modified": "responseActive stayed true after function_call_arguments.done ended the response; barge-in then sent response.cancel for a dead response",
+   "symptom": "error events in log; possible contribution to perceived instability",
+   "evidence": "events-2026-12-12.log seq 12-13 provider_error x2",
+   "status": "ROOT_CAUSE_CONFIRMED — fix IMPLEMENTED in code (responseActive=false on function_call_arguments.done), NOT built yet",
+   "correction": "track response lifecycle precisely; cancel only when a response is actually active",
+   "test": "VOICE-03/04: zero provider_error events during interruptions"
   }
  ]
 }
