@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>BONO World</title>
+<style>
+  html,body{margin:0;padding:0;background:#000;color:#dbeafe;font-family:sans-serif;overflow:hidden;height:100%}
+  #world3d{position:absolute;inset:0}
+  three-live{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #c2d{position:absolute;inset:0;pointer-events:none}
+  #hud{position:absolute;top:10px;left:12px;font-size:14px;line-height:1.5;text-shadow:0 1px 3px #000;pointer-events:none}
+  #state{color:#7dd3fc;font-weight:bold}
+  #caption{position:absolute;left:0;right:0;bottom:74px;text-align:center;font-size:20px;line-height:1.4;padding:8px 18px;color:#fff;text-shadow:0 2px 6px #000;pointer-events:none}
+  #score{color:#fbbf24;font-weight:bold}
+  #rt{position:absolute;top:10px;right:12px;font-size:13px;color:#f87171;text-shadow:0 1px 3px #000;pointer-events:none;text-align:right}
+</style>
+</head>
+<body>
+<div id="world3d">
+  <!-- Three-Live sandboxed procedural world. Default: starfield + orbiting shapes (no avatar). -->
+  <three-live id="tl" capabilities="scripts sensors" camera-controls="true">
+    <script type="text/three" id="tl-script">
+// BONO default world: procedural stars + orbiting primitives
+var starGeo = new THREE.BufferGeometry();
+var pts = [];
+for (var i = 0; i < 900; i++) {
+  pts.push((Math.random()-0.5)*60, (Math.random()-0.5)*36, -8-Math.random()*30);
+}
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+var stars = new THREE.Points(starGeo, new THREE.PointsMaterial({color: 0xffffff, size: 0.07}));
+stars.name = 'bono-stars';
+scene.add(stars);
+var orbiters = [];
+var cols = [0x38bdf8, 0xfbbf24, 0x34d399, 0xf472b6, 0xa78bfa];
+for (var j = 0; j < 5; j++) {
+  var geo = j % 2 === 0 ? new THREE.TorusGeometry(0.45, 0.16, 14, 28) : new THREE.IcosahedronGeometry(0.42, 0);
+  var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: cols[j], metalness: 0.35, roughness: 0.35, emissive: cols[j], emissiveIntensity: 0.18}));
+  m.name = 'orbiter-' + j;
+  scene.add(m);
+  orbiters.push({m: m, r: 2.2 + j * 0.55, s: 0.25 + j * 0.07, p: j * 1.3});
+}
+var amb = new THREE.AmbientLight(0xffffff, 0.55); scene.add(amb);
+var key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(4, 6, 6); scene.add(key);
+var t0 = performance.now();
+function tick(now) {
+  var t = (now - t0) / 1000;
+  for (var i = 0; i < orbiters.length; i++) {
+    var o = orbiters[i];
+    o.m.position.set(Math.cos(t * o.s + o.p) * o.r, Math.sin(t * 0.7 + o.p) * 0.8, Math.sin(t * o.s + o.p) * o.r - 2);
+    o.m.rotation.x = t * 0.6 + i; o.m.rotation.y = t * 0.8 + i;
+  }
+  if (window.requestAnimationFrame) requestAnimationFrame(tick);
+}
+if (window.requestAnimationFrame) requestAnimationFrame(tick);
+    </script>
+  </three-live>
+</div>
+<canvas id="c2d"></canvas>
+<div id="hud"><span id="state">idle</span><br><span id="fps">— fps</span> <span id="score"></span></div>
+<div id="rt"></div>
+<div id="caption"></div>
+<audio id="remoteAudio" autoplay></audio>
+<video id="localVideo" autoplay muted playsinline style="display:none"></video>
+
+<script src="three-live.min.js"></script>
+<script>
+(function(){
+  // ============ 2D overlay (existing robot scenes: face/count/shapes) ============
+  var cv = document.getElementById('c2d'), ctx = cv.getContext('2d');
+  var W = 0, H = 0;
+  function fit(){ W = cv.width = innerWidth; H = cv.height = innerHeight; }
+  fit(); addEventListener('resize', fit);
+  var state = 'idle', emotion = 'happy', scene = {type:'none'}, level = 0;
+  var touches = {}, game = null;
+  var tilt = {x:0, y:0};
+  var frames = 0, lastFpsT = performance.now();
+
+  function drawShapes(now){
+    var items = scene.items || [], cols = scene.colors || ['#38bdf8','#fbbf24','#34d399','#f472b6','#a78bfa'];
+    items.forEach(function(it, i){
+      var x = it.x * W, y = it.y * H, r = 22 + ((i * 7) % 9);
+      var bobY = Math.sin(now / 600 + i) * 8;
+      ctx.beginPath(); ctx.fillStyle = cols[i % cols.length];
+      if (it.shape === 'rect') ctx.rect(x - r, y - r + bobY, r * 2, r * 2);
+      else if (it.shape === 'tri'){ ctx.moveTo(x, y - r * 1.2 + bobY); ctx.lineTo(x - r, y + r + bobY); ctx.lineTo(x + r, y + r + bobY); ctx.closePath(); }
+      else ctx.arc(x, y + bobY, r, 0, 6.2832);
+      ctx.fill();
+      if (it.label){ ctx.fillStyle = '#fff'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(it.label, x, y - r - 10 + bobY); }
+    });
+  }
+  function drawGame(){
+    if (!game) return;
+    game.items.forEach(function(it){
+      var x = it.x * W, y = it.y * H;
+      ctx.beginPath(); ctx.fillStyle = it.hit ? '#34d399' : '#fbbf24';
+      ctx.arc(x, y, it.r, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#0d1117'; ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(it.hit ? '✓' : '?', x, y + 9);
+    });
+  }
+  function frame2d(now){
+    frames++;
+    if (now - lastFpsT > 1000){ document.getElementById('fps').textContent = Math.round(frames * 1000 / (now - lastFpsT)) + ' fps'; frames = 0; lastFpsT = now; }
+    ctx.clearRect(0, 0, W, H);
+    if (scene.type === 'shapes') drawShapes(now);
+    drawGame();
+    for (var id in touches){ var t = touches[id]; ctx.beginPath(); ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 3; ctx.arc(t.x, t.y, 26, 0, 6.2832); ctx.stroke(); }
+    requestAnimationFrame(frame2d);
+  }
+  requestAnimationFrame(frame2d);
+
+  cv.addEventListener('touchstart', function(e){
+    for (var i = 0; i < e.changedTouches.length; i++){ var t = e.changedTouches[i]; touches[t.identifier] = {x: t.clientX, y: t.clientY}; }
+    if (window.AndroidBridge) AndroidBridge.userTap();
+    if (game){
+      for (var id in touches){
+        game.items.forEach(function(it){
+          if (!it.hit && Math.hypot(it.x * W - touches[id].x, it.y * H - touches[id].y) < it.r + 14){
+            it.hit = true; game.found++;
+            document.getElementById('score').textContent = '⭐ ' + game.found + '/' + game.target;
+            if (window.AndroidBridge) AndroidBridge.onGameEvent(JSON.stringify({type:'count', found: game.found, target: game.target}));
+            if (game.found >= game.target) setTimeout(function(){ game = null; document.getElementById('score').textContent = ''; }, 2500);
+          }
+        });
+      }
+    }
+  }, {passive:true});
+  function endT(e){ for (var i = 0; i < e.changedTouches.length; i++) delete touches[e.changedTouches[i].identifier]; }
+  cv.addEventListener('touchend', endT); cv.addEventListener('touchcancel', endT);
+
+  window.BONO_STATE = function(s){ state = s; document.getElementById('state').textContent = s; };
+  window.BONO_LEVEL = function(v){ level = Math.max(0, Math.min(1, v)); };
+  window.BONO_TILT = function(x, y){
+    tilt.x = x; tilt.y = y;
+    var tl = document.getElementById('tl');
+    if (tl) tl.style.transform = 'perspective(900px) rotateY(' + (x * 2.5) + 'deg) rotateX(' + (-y * 2.5) + 'deg)';
+  };
+  window.BONO_CAPTION = function(t){ document.getElementById('caption').textContent = t || ''; };
+  window.BONO_SCENE = function(json){
+    try {
+      var s = JSON.parse(json);
+      if (!s || typeof s !== 'object') return;
+      if (s.type === 'countGame'){
+        var target = Math.max(1, Math.min(9, s.target | 0 || 3));
+        var slots = [[0.14,0.30],[0.86,0.30],[0.14,0.72],[0.86,0.72],[0.50,0.18],[0.50,0.86],[0.28,0.18],[0.72,0.86],[0.28,0.86]];
+        var items = [];
+        for (var i = 0; i < target; i++) items.push({x: slots[i % slots.length][0], y: slots[i % slots.length][1], r: 34, hit: false});
+        game = {target: target, found: 0, items: items};
+        document.getElementById('score').textContent = '⭐ 0/' + target;
+        return;
+      }
+      if (s.type === 'shapes'){ scene = {type:'shapes', items:(s.items||[]).slice(0,12), colors:s.colors}; game = null; return; }
+      if (s.type === 'face'){ scene = {type:'none'}; game = null; return; }
+      if (s.type === 'emotion'){ emotion = s.name || 'happy'; return; }
+      if (s.type === 'caption'){ window.BONO_CAPTION(s.text || s.caption || ''); return; }
+    } catch(e) {}
+  };
+
+  // ============ World registry + regeneration ============
+  var worldObjects = {}; // name -> {kind,color,x,y,z,rx,ry,rz,sx,sy,sz,anim,animSpeed,vel,gravity}
+  function rebuildWorldScript(){
+    var lines = [];
+    lines.push("var starGeo = new THREE.BufferGeometry(); var pts = [];");
+    lines.push("for (var i = 0; i < 900; i++) pts.push((Math.random()-0.5)*60,(Math.random()-0.5)*36,-8-Math.random()*30);");
+    lines.push("starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));");
+    lines.push("var stars = new THREE.Points(starGeo, new THREE.PointsMaterial({color:0xffffff,size:0.07})); stars.name='bono-stars'; scene.add(stars);");
+    lines.push("scene.add(new THREE.AmbientLight(0xffffff,0.6)); var _k=new THREE.DirectionalLight(0xffffff,1.6); _k.position.set(4,6,6); scene.add(_k);");
+    lines.push("var _objs = {}; var _anims = [];");
+    Object.keys(worldObjects).forEach(function(name){
+      var o = worldObjects[name];
+      var fn = '';
+      lines.push("try { var _m = new THREE.Mesh(new THREE." + o.kind + "(" + o.geoArgs + "), new THREE.MeshStandardMaterial({color:" + o.color + ",metalness:0.35,roughness:0.35,emissive:" + o.color + ",emissiveIntensity:0.15})); _m.name=" + JSON.stringify(name) + "; _m.position.set(" + o.x + "," + o.y + "," + o.z + "); _m.rotation.set(" + o.rx + "," + o.ry + "," + o.rz + "); _m.scale.set(" + o.sx + "," + o.sy + "," + o.sz + "); scene.add(_m); _objs[" + JSON.stringify(name) + "] = _m; } catch(e) {}");
+      if (o.anim) lines.push("_anims.push({m:_objs[" + JSON.stringify(name) + "],a:" + JSON.stringify(o.anim) + ",s:" + (o.animSpeed||1) + ",vy:" + (o.velY||0) + ",g:" + (o.gravity||0) + ",baseY:" + o.y + "});");
+    });
+    lines.push("var _t0 = performance.now(); function _tick(now){ var t=(now-_t0)/1000; for (var i=0;i<_anims.length;i++){ var A=_anims[i]; if(!A.m) continue; if(A.a==='spin'){A.m.rotation.y+=0.01*A.s;} else if(A.a==='float'){A.m.position.y=A.baseY+Math.sin(t*1.4*A.s)*0.35;} else if(A.a==='bounce'){A.m.position.y=A.baseY+Math.abs(Math.sin(t*2*A.s))*0.7;} if(A.g){A.vy-=A.g*0.016; A.m.position.y+=A.vy*0.016; if(A.m.position.y<-3){A.m.position.y=-3;A.vy*=-0.6;}} } if(window.requestAnimationFrame) requestAnimationFrame(_tick); } if(window.requestAnimationFrame) requestAnimationFrame(_tick);");
+    var code = lines.join("\n");
+    var holder = document.getElementById('world3d');
+    var old = document.getElementById('tl');
+    var fresh = document.createElement('three-live');
+    fresh.id = 'tl';
+    fresh.setAttribute('capabilities', 'scripts sensors');
+    fresh.setAttribute('camera-controls', 'true');
+    var sc = document.createElement('script');
+    sc.type = 'text/three'; sc.textContent = code;
+    fresh.appendChild(sc);
+    if (old) holder.replaceChild(fresh, old); else holder.appendChild(fresh);
+  }
+  function geoFor(kind){
+    kind = (kind || 'sphere').toLowerCase();
+    if (kind === 'box' || kind === 'cube') return {ctor:'BoxGeometry', args:'0.9,0.9,0.9'};
+    if (kind === 'cylinder') return {ctor:'CylinderGeometry', args:'0.45,0.45,1.1,24'};
+    if (kind === 'cone') return {ctor:'ConeGeometry', args:'0.5,1.1,24'};
+    if (kind === 'torus') return {ctor:'TorusGeometry', args:'0.5,0.18,14,28'};
+    if (kind === 'icosahedron') return {ctor:'IcosahedronGeometry', args:'0.55,0'};
+    return {ctor:'SphereGeometry', args:'0.5,28,20'};
+  }
+  window.BONO_WORLD_EXEC = function(json){
+    try {
+      var op = JSON.parse(json);
+      var name = op.name || ('obj-' + Math.random().toString(36).slice(2, 8));
+      if (op.op === 'list') return JSON.stringify({ok:true, objects: Object.keys(worldObjects)});
+      if (op.op === 'clear'){ worldObjects = {}; rebuildWorldScript(); return JSON.stringify({ok:true, cleared:true}); }
+      if (op.op === 'remove'){ delete worldObjects[name]; rebuildWorldScript(); return JSON.stringify({ok:true, removed:name}); }
+      if (op.op === 'upsert' || op.op === 'create' || op.op === 'update'){
+        var prev = worldObjects[name] || {};
+        var g = geoFor(op.kind || prev.kind);
+        worldObjects[name] = {
+          kind: g.ctor, geoArgs: g.args,
+          color: op.color || prev.color || 0x38bdf8,
+          x: (op.x!==undefined?op.x:(prev.x||0)), y: (op.y!==undefined?op.y:(prev.y||0)), z: (op.z!==undefined?op.z:(prev.z||-2)),
+          rx: op.rx||prev.rx||0, ry: op.ry||prev.ry||0, rz: op.rz||prev.rz||0,
+          sx: op.sx||prev.sx||1, sy: op.sy||prev.sy||1, sz: op.sz||prev.sz||1,
+          anim: op.anim || prev.anim || '', animSpeed: op.animSpeed || prev.animSpeed || 1,
+          velY: op.velY || prev.velY || 0, gravity: op.gravity || prev.gravity || 0
+        };
+        rebuildWorldScript();
+        return JSON.stringify({ok:true, name:name});
+      }
+      return JSON.stringify({ok:false, error:'unknown world op'});
+    } catch(e){ return JSON.stringify({ok:false, error:String(e)}); }
+  };
+  window.BONO_WORLD_READY = true;
+})();
+</script>
+<script src="realtime.js"></script>
+</body>
+</html>

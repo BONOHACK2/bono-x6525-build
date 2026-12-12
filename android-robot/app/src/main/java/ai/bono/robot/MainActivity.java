@@ -38,6 +38,8 @@ import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.PermissionRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Button;
@@ -117,6 +119,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         memory = new MemoryDb(this);
         try { agent = new AgentCore(this); android.util.Log.i("BONOAGENT", "core ready workspace=" + agent.workspaceDir()); }
         catch (Exception e) { android.util.Log.e("BONOAGENT", "core init failed", e); }
+        if (agent != null) agent.setWorldHost(op -> {
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            final String[] out = {"{\"ok\":false,\"error\":\"no result\"}"};
+            ui.post(() -> {
+                if (web == null) { latch.countDown(); return; }
+                web.evaluateJavascript("window.BONO_WORLD_EXEC&&BONO_WORLD_EXEC(" + JSONObject.quote(op.toString()) + ")",
+                        value -> {
+                            try {
+                                Object parsed = new org.json.JSONTokener(value == null ? "" : value).nextValue();
+                                out[0] = String.valueOf(parsed);
+                            } catch (Exception e) { out[0] = "{\"ok\":false,\"error\":\"world parse\"}"; }
+                            latch.countDown();
+                        });
+            });
+            if (!latch.await(8, java.util.concurrent.TimeUnit.SECONDS)) return "{\"ok\":false,\"error\":\"world timeout\"}";
+            return out[0];
+        });
+        if (agent != null) android.util.Log.i("BONOAGENT", "world host ready");
         if (!prefs.contains("pin_hash")) {
             prefs.edit().putString("pin_hash", sha256("bono:" + "1234")).apply();
         }
@@ -127,15 +147,26 @@ public class MainActivity extends Activity implements SensorEventListener {
         web = new WebView(this);
         WebSettings ws = web.getSettings();
         ws.setJavaScriptEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setDomStorageEnabled(false);
         ws.setAllowFileAccess(true);
         web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                try {
+                    request.grant(request.getResources());
+                    android.util.Log.i("BONO", "webview permission granted: " + String.join(",", request.getResources()));
+                } catch (Exception e) {
+                    request.deny();
+                }
+            }
+        });
         web.setWebViewClient(new android.webkit.WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
                 js("window.BONO_STATE&&BONO_STATE('idle')");
             }
         });
-        web.loadUrl("file:///android_asset/robot.html");
+        web.loadUrl("file:///android_asset/world.html");
         root.addView(web);
 
         LinearLayout bar = new LinearLayout(this);
@@ -199,6 +230,76 @@ public class MainActivity extends Activity implements SensorEventListener {
         @JavascriptInterface public void userTap() {
             ui.post(() -> { if (speaking) { stopSpeech(); currentState = "idle"; setState("idle"); js("window.BONO_LEVEL&&BONO_LEVEL(0)"); } });
         }
+
+        /** Mint a short-lived Realtime ephemeral token natively (key stays native). */
+        @JavascriptInterface public void mintRealtimeToken() {
+            new Thread(() -> {
+                String result;
+                try {
+                    String endpoint = prefs.getString("endpoint", "").trim();
+                    String apiKey = prefs.getString("api_key", "").trim();
+                    String model = prefs.getString("realtime_model", "gpt-realtime-mini").trim();
+                    String voice = prefs.getString("voice", "alloy").trim();
+                    String base = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
+                    String urlStr = base.endsWith("/v1") ? base + "/realtime/client_secrets" : base + "/v1/realtime/client_secrets";
+                    if (urlStr.contains("/chat/completions")) urlStr = urlStr.replace("/chat/completions", "/realtime/client_secrets");
+                    JSONObject session = new JSONObject()
+                            .put("type", "realtime")
+                            .put("model", model)
+                            .put("audio", new JSONObject().put("output", new JSONObject().put("voice", voice.isEmpty() ? "alloy" : voice)));
+                    JSONObject body = new JSONObject().put("session", session);
+                    HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setDoOutput(true);
+                    try (OutputStream os = conn.getOutputStream()) { os.write(body.toString().getBytes("UTF-8")); }
+                    int code = conn.getResponseCode();
+                    java.io.InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+                    StringBuilder sb = new StringBuilder();
+                    if (stream != null) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(stream, "UTF-8"));
+                        String line; while ((line = br.readLine()) != null) sb.append(line);
+                        br.close();
+                    }
+                    if (code < 200 || code >= 300) throw new Exception("HTTP " + code + ": " + sb.toString().substring(0, Math.min(160, sb.length())));
+                    JSONObject resp = new JSONObject(sb.toString());
+                    JSONObject secret = resp.optJSONObject("client_secret");
+                    String token = secret != null ? secret.optString("value") : "";
+                    result = token.isEmpty() ? "{\"error\":\"no token in response\"}" : ("{\"token\":" + JSONObject.quote(token) + "}");
+                } catch (Exception e) {
+                    result = "{\"error\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
+                }
+                final String r2 = result;
+                ui.post(() -> js("window.BONO_TOKEN&&BONO_TOKEN(" + JSONObject.quote(r2) + ")"));
+            }).start();
+        }
+
+        /** Execute a Realtime function call through AgentCore, return result to JS. */
+        @JavascriptInterface public void realtimeToolCall(String callId, String name, String argsJson) {
+            new Thread(() -> {
+                String out;
+                try {
+                    JSONObject args = new JSONObject(argsJson == null || argsJson.isEmpty() ? "{}" : argsJson);
+                    JSONObject res = agent == null ? new JSONObject().put("ok", false).put("error", "agent unavailable")
+                            : agent.executeTool(name, args, new java.util.concurrent.atomic.AtomicBoolean(false));
+                    out = res.toString();
+                } catch (Exception e) {
+                    out = "{\"ok\":false,\"error\":\"tool exception\"}";
+                }
+                final String o2 = out;
+                ui.post(() -> js("window.BONO_TOOL_RESULT&&BONO_TOOL_RESULT(" + JSONObject.quote(callId) + "," + JSONObject.quote(o2) + ")"));
+            }).start();
+        }
+
+        /** Capture a still photo and hand it to the Realtime session as vision input. */
+        @JavascriptInterface public void requestRealtimeImage() {
+            imageCallbackB64 = b64 -> js("window.BONO_RT_IMAGE&&BONO_RT_IMAGE(" + JSONObject.quote(b64) + ")");
+            ui.post(() -> capturePhoto());
+        }
+
         @JavascriptInterface public void onGameEvent(String json) {
             ui.post(() -> {
                 try {
@@ -337,6 +438,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             mediaPlayer.setDataSource(f.getAbsolutePath());
             mediaPlayer.prepare();
             mediaPlayer.setOnCompletionListener(mp -> {
+                try { f.delete(); } catch (Exception ignored) {}
                 currentState = "idle"; setState("idle");
                 js("window.BONO_LEVEL&&BONO_LEVEL(0)");
                 try { mp.release(); } catch (Exception ignored) {}
@@ -451,6 +553,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                         byte[] bytes = new byte[buf.remaining()];
                         buf.get(bytes);
                         pendingImageB64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                        if (imageCallbackB64 != null) {
+                            try { imageCallbackB64.accept(pendingImageB64); } catch (Exception ignored) {}
+                            imageCallbackB64 = null;
+                        }
                         img.close();
                         ui.post(() -> {
                             Toast.makeText(this, "👀 I see it! Ask me about it", Toast.LENGTH_SHORT).show();
@@ -737,30 +843,61 @@ public class MainActivity extends Activity implements SensorEventListener {
         dlg.show();
     }
 
+    private volatile boolean realtimeOn = false;
+
     private void showParentMore() {
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         boolean isDo = false;
         try { isDo = dpm.isDeviceOwnerApp(getPackageName()); } catch (Exception ignored) {}
         final boolean isDoFinal = isDo;
-        String msg = "Device Owner active: " + isDo + "\n"
-                + "(Provisioning / Lock Task requires explicit owner approval — never auto-applied.)";
+
+        TextView info = new TextView(this);
+        info.setText("Device Owner active: " + isDoFinal + "
+"
+                + "Realtime: " + (realtimeOn ? "ON" : "off") + "
+"
+                + "(Provisioning / Lock Task requires explicit owner approval — never auto-applied.)");
+        info.setPadding(24, 16, 24, 8);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(16, 8, 16, 8);
+        col.addView(info);
+        addBtn(col, realtimeOn ? "⏹ Stop Realtime session" : "▶ Start Realtime session (mic + voice)", v -> {
+            realtimeOn = !realtimeOn;
+            if (realtimeOn) {
+                String model = prefs.getString("realtime_model", "gpt-realtime-mini").trim();
+                String voice = prefs.getString("voice", "alloy").trim();
+                js("window.BONO_RT_START&&BONO_RT_START(" + JSONObject.quote(model) + "," + JSONObject.quote(voice) + ")");
+                Toast.makeText(this, "Realtime starting… speak after 'live'", Toast.LENGTH_SHORT).show();
+            } else {
+                js("window.BONO_RT_STOP&&BONO_RT_STOP()");
+                Toast.makeText(this, "Realtime stopped", Toast.LENGTH_SHORT).show();
+            }
+        });
+        addBtn(col, "📷 Send camera view to Realtime", v -> {
+            js("window.AndroidBridge&&AndroidBridge.requestRealtimeImage()");
+        });
+        addBtn(col, "🧪 Agent tests + Net/BT", v -> runAgentTestsAndNet());
+        addBtn(col, "🔒 Start Lock Task (needs DO)", v -> {
+            if (!isDoFinal) {
+                Toast.makeText(this, "Lock Task needs Device Owner first (approval gated)", Toast.LENGTH_LONG).show();
+                return;
+            }
+            try { startLockTask(); } catch (Exception e) {
+                Toast.makeText(this, "Lock Task failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        });
+        addBtn(col, "🧹 Clear conversation memory", v -> {
+            memory.wipe();
+            Toast.makeText(this, "Conversation memory cleared", Toast.LENGTH_SHORT).show();
+        });
+        ScrollView sv = new ScrollView(this);
+        sv.addView(col);
         new AlertDialog.Builder(this)
                 .setTitle("Device protection")
-                .setMessage(msg)
-                .setPositiveButton("Start Lock Task (needs DO)", (d, w) -> {
-                    if (!isDoFinal) {
-                        Toast.makeText(this, "Lock Task needs Device Owner first (approval gated)", Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    try { startLockTask(); } catch (Exception e) {
-                        Toast.makeText(this, "Lock Task failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                    }
-                })
-                .setNeutralButton("Agent tests + Net/BT", (d, w) -> runAgentTestsAndNet())
-                .setNegativeButton("Clear memory", (d, w) -> {
-                    memory.wipe();
-                    Toast.makeText(this, "Conversation memory cleared", Toast.LENGTH_SHORT).show();
-                })
+                .setView(sv)
+                .setNegativeButton("Close", null)
                 .show();
     }
 

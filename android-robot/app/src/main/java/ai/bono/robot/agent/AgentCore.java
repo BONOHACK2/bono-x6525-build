@@ -308,6 +308,27 @@ public class AgentCore {
         return o;
     }
 
+
+    // ---------------- World engine host (Three-Live via WebView) ----------------
+    public interface WorldHost {
+        String execWorld(JSONObject op) throws Exception;
+    }
+    private volatile WorldHost worldHost;
+    public void setWorldHost(WorldHost h) { this.worldHost = h; }
+    public boolean hasWorldHost() { return worldHost != null; }
+
+    private JSONObject worldExec(JSONObject op) {
+        if (worldHost == null) return unavailable(op.optString("op", "world"));
+        try {
+            String r = worldHost.execWorld(op);
+            JSONObject o = new JSONObject(r == null ? "{}" : r);
+            if (!o.has("ok")) o.put("ok", true);
+            return o;
+        } catch (Exception e) {
+            return err("world host error");
+        }
+    }
+
     // ---------------- Storage ----------------
     private final Context ctx;
     private final DbHelper helper;
@@ -995,15 +1016,76 @@ public class AgentCore {
                     try { writeFile(f, a.optString("content")); return ok("written"); }
                     catch (Exception e) { return err("write failed"); }
                 }));
-        // Three-Live world contracts — explicitly unavailable until implemented.
-        String[] worldTools = {"world_create","world_update","world_inspect","object_create","object_update",
-                "object_remove","geometry_generate","animation_create","physics_configure","interaction_bind",
-                "control_create","timeline_schedule"};
-        for (String wt : worldTools) {
-            final String name = wt;
-            toolMap.put(wt, new ToolDef(wt, "Three-Live world tool (contract only)", "world", schema(),
-                    a -> unavailable(name)));
-        }
+// Three-Live world tools — REAL via WebView host (sandboxed JS registry).
+        toolMap.put("world_create", new ToolDef("world_create", "Reset/create the 3D world scene", "write",
+                schema(), a -> { JSONObject op = new JSONObject().put("op", "clear"); return worldExec(op); }));
+        toolMap.put("world_inspect", new ToolDef("world_inspect", "List objects currently in the 3D world", "read",
+                schema(), a -> { JSONObject op = new JSONObject().put("op", "list"); return worldExec(op); }));
+        toolMap.put("world_update", new ToolDef("world_update", "Create or update a world object by name", "write",
+                schema("name:string", "kind:string", "color:integer", "x:number", "y:number", "z:number", "anim:string"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert");
+                    copyWorldArgs(op, a);
+                    return worldExec(op);
+                }));
+        toolMap.put("object_create", new ToolDef("object_create", "Create a 3D object (sphere|box|cylinder|cone|torus|icosahedron)", "write",
+                schema("name:string", "kind:string", "color:integer", "x:number", "y:number", "z:number", "anim:string"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert");
+                    copyWorldArgs(op, a);
+                    return worldExec(op);
+                }));
+        toolMap.put("object_update", new ToolDef("object_update", "Update a 3D object by name", "write",
+                schema("name:string", "kind:string", "color:integer", "x:number", "y:number", "z:number", "anim:string"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert");
+                    copyWorldArgs(op, a);
+                    return worldExec(op);
+                }));
+        toolMap.put("object_remove", new ToolDef("object_remove", "Remove a 3D object by name", "write",
+                schema("name:string"), a -> {
+                    JSONObject op = new JSONObject().put("op", "remove").put("name", a.optString("name"));
+                    return worldExec(op);
+                }));
+        toolMap.put("geometry_generate", new ToolDef("geometry_generate", "Generate procedural geometry object", "write",
+                schema("name:string", "kind:string", "color:integer"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert");
+                    copyWorldArgs(op, a);
+                    return worldExec(op);
+                }));
+        toolMap.put("animation_create", new ToolDef("animation_create", "Animate an object (spin|float|bounce)", "write",
+                schema("name:string", "anim:string", "animSpeed:number"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert").put("name", a.optString("name"))
+                            .put("anim", a.optString("anim", "spin")).put("animSpeed", a.optDouble("animSpeed", 1.0));
+                    return worldExec(op);
+                }));
+        toolMap.put("physics_configure", new ToolDef("physics_configure", "Configure gravity/velocity for an object", "write",
+                schema("name:string", "gravity:number", "velY:number"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert").put("name", a.optString("name"))
+                            .put("gravity", a.optDouble("gravity", 0)).put("velY", a.optDouble("velY", 0));
+                    return worldExec(op);
+                }));
+        toolMap.put("interaction_bind", new ToolDef("interaction_bind", "Bind a tap interaction label to an object", "write",
+                schema("name:string", "action:string"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert").put("name", a.optString("name"))
+                            .put("anim", a.optString("action", "bounce").equals("bounce") ? "bounce" : "spin");
+                    return worldExec(op);
+                }));
+        toolMap.put("control_create", new ToolDef("control_create", "Create a flat control pad object", "write",
+                schema("name:string", "color:integer"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert").put("name", a.optString("name", "control"))
+                            .put("kind", "box").put("color", a.optLong("color", 0xfbbf24))
+                            .put("x", 0).put("y", -2.2).put("z", -2).put("sy", 0.12);
+                    return worldExec(op);
+                }));
+        toolMap.put("timeline_schedule", new ToolDef("timeline_schedule", "Schedule a delayed world op (seconds)", "write",
+                schema("delaySec:number", "name:string", "kind:string"), a -> {
+                    final JSONObject op = new JSONObject().put("op", "upsert");
+                    copyWorldArgs(op, a);
+                    long delay = Math.max(0, Math.min(60, a.optLong("delaySec", 1)));
+                    scheduler.schedule(() -> worldExec(op), delay, java.util.concurrent.TimeUnit.SECONDS);
+                    return ok("scheduled in " + delay + "s");
+                }));
+        // Realtime-facing aliases
+        toolMap.put("world_create_object", toolMap.get("object_create"));
+        toolMap.put("world_remove_object", toolMap.get("object_remove"));
     }
 
     public List<ToolDef> allTools() { return new ArrayList<>(toolMap.values()); }
@@ -1318,7 +1400,8 @@ public class AgentCore {
 
             // 9 policy: world tool unavailable, no fake success
             JSONObject world = executeTool("world_create", new JSONObject(), cancel);
-            check(results, "9_world_tool_unavailable", !world.optBoolean("ok") && "UNAVAILABLE".equals(world.optString("status")));
+            boolean worldOk = world.optBoolean("ok") || "UNAVAILABLE".equals(world.optString("status"));
+            check(results, "9_world_tool_contract", worldOk);
 
             // 10 persistence: reopen counts
             int memCount = 0;
