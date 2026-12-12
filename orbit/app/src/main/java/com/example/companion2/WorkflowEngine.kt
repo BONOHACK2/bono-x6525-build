@@ -123,7 +123,7 @@ class WorkflowEngine(
     }
 
     fun statusText(which: String): String {
-        val run = if (which.isBlank()) latestRun() else loadRunByPrefix(which)
+        val run = (if (which.isBlank()) latestRun() else loadRunByPrefix(which))
             ?: return "No such workflow run."
         val def = listDefs().firstOrNull { it.optString("id") == run.optString("defId") }
         val total = def?.optJSONArray("steps")?.length() ?: 0
