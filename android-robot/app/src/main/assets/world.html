@@ -224,21 +224,28 @@ if (window.requestAnimationFrame) requestAnimationFrame(tick);
 })();
 </script>
 <script>
-window.addEventListener('error', function(e){ var el=document.getElementById('rt'); if(el) el.textContent='ERR: '+(e.message||e.type); });
-setTimeout(function(){
-  var el=document.getElementById('rt');
-  try {
-    var defined = !!(window.customElements && customElements.get('three-live'));
-    var tl = document.getElementById('tl');
-    var info = 'tl defined=' + defined + ' el=' + !!tl;
-    if (tl) {
-      var sr = tl.shadowRoot;
-      info += ' shadow=' + !!sr;
-      if (sr) { var c = sr.querySelector('canvas'); info += ' canvas=' + (c ? (c.width+'x'+c.height) : 'none'); }
-    }
-    if (el) el.textContent = info;
-  } catch(e){ if(el) el.textContent='diag ERR '+e; }
-}, 3500);
+(function(){
+  var errs = [];
+  window.addEventListener('error', function(e){ errs.push((e.message||e.type)); var el=document.getElementById('rt'); if(el) el.textContent='ERR: '+(e.message||e.type); });
+  setTimeout(function(){
+    var el = document.getElementById('rt');
+    try {
+      var tl = document.getElementById('tl');
+      var info = 'tl el=' + !!tl;
+      if (tl) {
+        var r = tl.getBoundingClientRect();
+        info += ' rect=' + Math.round(r.width) + 'x' + Math.round(r.height);
+        info += ' lightCanvas=' + !!tl.querySelector('canvas');
+        info += ' kids=' + tl.childElementCount;
+        info += ' ctor=' + (tl.constructor && tl.constructor.name);
+        info += ' shadow=' + !!tl.shadowRoot;
+        if (tl.shadowRoot) { var c = tl.shadowRoot.querySelector('canvas'); info += ' shCanvas=' + (c ? (c.width+'x'+c.height) : 'none'); }
+      }
+      info += ' errs=' + errs.slice(0,2).join('|');
+      if (el) el.textContent = info;
+    } catch(e){ if(el) el.textContent = 'diag ERR ' + e; }
+  }, 4500);
+})();
 </script>
 <script src="realtime.js"></script>
 </body>
