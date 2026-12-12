@@ -223,6 +223,23 @@ if (window.requestAnimationFrame) requestAnimationFrame(tick);
   window.BONO_WORLD_READY = true;
 })();
 </script>
+<script>
+window.addEventListener('error', function(e){ var el=document.getElementById('rt'); if(el) el.textContent='ERR: '+(e.message||e.type); });
+setTimeout(function(){
+  var el=document.getElementById('rt');
+  try {
+    var defined = !!(window.customElements && customElements.get('three-live'));
+    var tl = document.getElementById('tl');
+    var info = 'tl defined=' + defined + ' el=' + !!tl;
+    if (tl) {
+      var sr = tl.shadowRoot;
+      info += ' shadow=' + !!sr;
+      if (sr) { var c = sr.querySelector('canvas'); info += ' canvas=' + (c ? (c.width+'x'+c.height) : 'none'); }
+    }
+    if (el) el.textContent = info;
+  } catch(e){ if(el) el.textContent='diag ERR '+e; }
+}, 3500);
+</script>
 <script src="realtime.js"></script>
 </body>
 </html>
