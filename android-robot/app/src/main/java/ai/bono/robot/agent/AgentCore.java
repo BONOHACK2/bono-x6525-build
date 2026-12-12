@@ -230,7 +230,8 @@ public class AgentCore {
                 else for (int i = 0; i < words.length; i++) if (t.contains(words[i])) { n = i + 1; break; }
                 if ((t.contains("count") || t.contains("عد")) && n != null && n >= 1 && n <= 9) {
                     out.put("text", "يلا نلعبو! Count with me — tap the stars until we reach " + n + "! ⭐");
-                    out.put("scene", new JSONObject().put("type", "countGame").put("target", n));
+                    out.put("scene", new JSONObject().put("type", "countGame").put("target", n)
+                            .put("caption", "يلا نلعبو! Count with me — tap the stars until we reach " + n));
                     return out;
                 }
                 java.util.regex.Matcher mm = java.util.regex.Pattern.compile("(\\d+)\\s*([+\\-x*])\\s*(\\d+)").matcher(t);
@@ -582,6 +583,20 @@ public class AgentCore {
         }
     }
 
+        Cursor c2 = db.query("automations", new String[]{"id"}, "name=?", new String[]{"weekly-tts-cleanup"}, null, null, null);
+        boolean ttsExists = c2.moveToFirst();
+        c2.close();
+        if (!ttsExists) {
+            ContentValues v2 = new ContentValues();
+            v2.put("name", "weekly-tts-cleanup");
+            v2.put("cron", "0 3 * * 1");
+            v2.put("next_run", nextCronRun("0 3 * * 1", System.currentTimeMillis()));
+            v2.put("enabled", 1);
+            v2.put("payload", "{\"action\":\"cleanup_tts\"}");
+            db.insert("automations", null, v2);
+            publish("automation.create", "weekly-tts-cleanup");
+        }
+
     public long automationCreate(String name, String cron, String payload) {
         ContentValues v = new ContentValues();
         v.put("name", name); v.put("cron", cron);
@@ -632,6 +647,33 @@ public class AgentCore {
         return false;
     }
 
+    /** Weekly retention: reply audios in cache are deleted after 7 days. */
+    public int cleanupOldTtsAudio() {
+        int deleted = 0;
+        try {
+            File cache = ctx.getCacheDir();
+            File[] files = cache.listFiles((dir, name) -> name.startsWith("tts-") && name.endsWith(".mp3"));
+            long cutoff = System.currentTimeMillis() - 7L * 24 * 3600 * 1000;
+            if (files != null) {
+                for (File f : files) {
+                    boolean old = f.lastModified() < cutoff;
+                    if (!old) {
+                        try {
+                            String base = f.getName().substring(4, f.getName().length() - 4);
+                            long ts = Long.parseLong(base);
+                            old = ts < cutoff;
+                        } catch (Exception ignored) {}
+                    }
+                    if (old && f.delete()) deleted++;
+                }
+            }
+            publish("tts.cleanup", "deleted=" + deleted);
+        } catch (Exception e) {
+            Log.e(TAG, "tts cleanup failed", e);
+        }
+        return deleted;
+    }
+
     public void tickAutomations() {
         try {
             long now = System.currentTimeMillis();
@@ -651,6 +693,9 @@ public class AgentCore {
                 String payload = payloads.get(i);
                 if (payload != null && payload.contains("dream")) {
                     runDreaming();
+                }
+                if (payload != null && payload.contains("cleanup_tts")) {
+                    cleanupOldTtsAudio();
                 }
                 ContentValues v = new ContentValues();
                 v.put("last_run", now);
@@ -1090,6 +1135,7 @@ public class AgentCore {
         try {
             StringBuilder sys = new StringBuilder();
             sys.append("You are BONO, a friendly child-safe robot. Short warm replies.\n");
+            sys.append("Spoken replies are heard, not shown. Only add a \"caption\" field inside your scene directive when the child should READ text on screen (e.g. game instructions); otherwise omit it entirely.\n");
             String agents = readWorkspaceFile("AGENTS.md");
             if (agents != null) sys.append(agents).append("\n");
             String soul = readWorkspaceFile("SOUL.md");

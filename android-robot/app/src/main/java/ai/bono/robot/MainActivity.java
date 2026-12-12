@@ -264,7 +264,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private android.media.MediaPlayer mediaPlayer;
 
     private void speakAndCaption(String text) {
-        setCaption(text);
+        // NOTE: reply text is NOT auto-displayed. On-screen text is decided
+        // by the agent via an explicit caption scene directive (see onFinal).
         String endpoint = prefs.getString("endpoint", "").trim();
         String apiKey = prefs.getString("api_key", "").trim();
         if (!endpoint.isEmpty() && !apiKey.isEmpty()) {
@@ -417,7 +418,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private void captionMicFallback() {
-        setCaption("🎤 المايك خدام، ولكن التعرّف الصوتي ما كاينش فهاد الجهاز (Go). كتب النص ديالك هنا لتحت.");
+        // Guidance is shown via Toast in startListening(); no auto caption.
     }
 
     // ---------- Camera still capture (vision into conversation) ----------
@@ -453,7 +454,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         img.close();
                         ui.post(() -> {
                             Toast.makeText(this, "👀 I see it! Ask me about it", Toast.LENGTH_SHORT).show();
-                            setCaption("👀 شوفتي؟ سولني عليها!");
+                            // agent decides any on-screen text; camera keeps toast only
                         });
                     }
                     try { reader.close(); } catch (Exception ignored) {}
@@ -491,7 +492,6 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void sendChat(String userText) {
         memory.add("user", userText);
         currentState = "thinking"; setState("thinking");
-        setCaption("🤔…");
         final String img = pendingImageB64;
         pendingImageB64 = null;
         new Thread(() -> {
@@ -513,7 +513,17 @@ public class MainActivity extends Activity implements SensorEventListener {
                 @Override public void onFinal(String text, JSONObject scene) {
                     memory.add("assistant", text);
                     ui.post(() -> {
-                        if (scene != null) setScene(scene);
+                        // Agent-controlled on-screen text: only an explicit
+                        // caption directive in the scene shows text.
+                        setCaption("");
+                        if (scene != null) {
+                            String cap = scene.optString("caption", "");
+                            if ("caption".equals(scene.optString("type"))) {
+                                cap = scene.optString("text", cap);
+                            }
+                            if (!cap.isEmpty()) setCaption(cap);
+                            if (!"caption".equals(scene.optString("type"))) setScene(scene);
+                        }
                         js("window.BONO_SCENE&&BONO_SCENE(" + JSONObject.quote("{\"type\":\"emotion\",\"name\":\"excited\"}") + ")");
                         String say = text;
                         if (visionWanted && provider instanceof AgentCore.MockProvider
