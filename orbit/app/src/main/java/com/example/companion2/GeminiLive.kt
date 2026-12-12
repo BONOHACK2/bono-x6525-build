@@ -218,7 +218,7 @@ class GeminiLive(
 
     // How far the eyes (and head) have eased from idle into listening, 0..1, after waking by name:
     // half a second from when it's connected, slow at the start and the end. 1 the rest of the time.
-    override fun listeningGlide(now: Long = System.currentTimeMillis()): Float {
+    override fun listeningGlide(now: Long): Float {
         if (!wokenByName || !ready) return 1f
         val t = ((now - readyAt) / LISTEN_GLIDE_MS.toFloat()).coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
@@ -248,7 +248,7 @@ class GeminiLive(
         lastActivity = System.currentTimeMillis()
     }
 
-    override fun showExpression(name: String, ms: Int = MOVE_MS[name] ?: EXPRESSION_MS) {
+    override fun showExpression(name: String, ms: Int) {
         expression = name
         expressionMs = ms
         expressionAt = System.currentTimeMillis()
@@ -259,7 +259,7 @@ class GeminiLive(
     // on once it's connected, so you can say it all in one go ("Orby, what time is it?").
     // `fastEar`: its own wake word model fires ~70 ms after the name ends, so only 100 ms is
     // skipped (the very end of the name); the speech recognizer is later, 200 ms.
-    override fun start(greet: String? = null, fromWakeWord: Boolean = false, fastEar: Boolean = true) {
+    override fun start(greet: String?, fromWakeWord: Boolean, fastEar: Boolean) {
         if (socket != null) {
             // Already connected early: this conversation takes it over
             if (warm && fromWakeWord && greet == null) claimWarm(fastEar)
@@ -395,7 +395,7 @@ class GeminiLive(
         else -> "It started by itself: ${greet.trim().removePrefix("(").take(120)}"
     }
 
-    override fun stop(why: String = TAP_HINT) {
+    override fun stop(why: String) {
         if ((socket != null && !warm) || retryPending) ConvoLog.end(why)
         warm = false
         writeDiary()

@@ -67,7 +67,7 @@ class OpenAIRealtime(
     private val partialAssistant = StringBuilder()
 
     override val active get() = (socket != null && !warm) || retryPending
-    override val connecting get() = socket != null && !ready && !warm
+    val connecting get() = socket != null && !ready && !warm
     override fun connectingFor() = if (connecting) System.currentTimeMillis() - connectStartedAt else 0L
 
     override fun key() = settings.openaiKey.trim()
@@ -172,9 +172,7 @@ class OpenAIRealtime(
         notesAtStart = settings.memoryNotes()
         val safety = try {
             val d = MessageDigest.getInstance("SHA-256")
-                .digest(android.provider.Settings.Secure.getString(
-                    // no Context here: stable fallback is the device model+serial-free id
-                    null, android.provider.Settings.Secure.ANDROID_ID) ?: "orbit".toByteArray())
+                .digest(android.os.Build.FINGERPRINT.toByteArray())
             d.joinToString("") { "%02x".format(it) }.take(64)
         } catch (e: Exception) { "orbit-device" }
         val model = settings.openaiModel.trim().ifBlank { "gpt-realtime-2.1" }

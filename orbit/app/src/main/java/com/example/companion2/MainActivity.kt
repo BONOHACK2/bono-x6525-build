@@ -211,7 +211,7 @@ class MainActivity : ComponentActivity() {
         agents.start()
 
         // Its own life: a little homework on its hobby once a day (checked below)
-        life = InnerLife(settings) { gemini.key() } { prompt, search -> homeworkAsk(prompt, search) }
+        life = InnerLife(settings, { gemini.key() }, { prompt, search -> homeworkAsk(prompt, search) })
 
         // The neck (pan/tilt stand over Bluetooth). Its moves are worked out even with no neck
         // connected, so they can be watched on the Neck tab.
