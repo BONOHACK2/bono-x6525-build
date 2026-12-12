@@ -47,6 +47,7 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import ai.bono.robot.agent.AgentCore;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -99,6 +100,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private TextToSpeech tts;
     private SpeechRecognizer recognizer;
     private MemoryDb memory;
+    private AgentCore agent;
     private SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean speaking = false;
@@ -112,6 +114,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("bono_config", Context.MODE_PRIVATE);
         memory = new MemoryDb(this);
+        try { agent = new AgentCore(this); android.util.Log.i("BONOAGENT", "core ready workspace=" + agent.workspaceDir()); }
+        catch (Exception e) { android.util.Log.e("BONOAGENT", "core init failed", e); }
         if (!prefs.contains("pin_hash")) {
             prefs.edit().putString("pin_hash", sha256("bono:" + "1234")).apply();
         }
@@ -411,41 +415,35 @@ public class MainActivity extends Activity implements SensorEventListener {
         final String img = pendingImageB64;
         pendingImageB64 = null;
         new Thread(() -> {
-            String reply = null;
-            JSONObject scene = null;
+            if (agent == null) {
+                JSONObject local = AgentCore.LocalBrain.reply(userText);
+                ui.post(() -> { speakAndCaption(local.optString("text")); setScene(local.optJSONObject("scene")); });
+                return;
+            }
             String endpoint = prefs.getString("endpoint", "").trim();
             String apiKey = prefs.getString("api_key", "").trim();
             String model = prefs.getString("model", "gpt-4o-mini").trim();
-            if (!endpoint.isEmpty() && !apiKey.isEmpty()) {
-                try {
-                    JSONObject req = buildAiRequest(userText, img, model);
-                    JSONObject resp = postJson(expandEndpoint(endpoint), req, apiKey);
-                    if (resp != null) {
-                        JSONObject msg = resp.optJSONArray("choices").optJSONObject(0).optJSONObject("message");
-                        String content = msg != null ? msg.optString("content") : "";
-                        JSONObject parsed = splitScene(content);
-                        reply = parsed.optString("text");
-                        scene = parsed.optJSONObject("scene");
-                    }
-                } catch (Exception e) {
-                    reply = null;
+            AgentCore.ModelProvider provider = (!endpoint.isEmpty() && !apiKey.isEmpty())
+                    ? new AgentCore.OpenAiProvider(endpoint, apiKey, model)
+                    : new AgentCore.MockProvider();
+            java.util.List<String[]> hist = new java.util.ArrayList<>();
+            for (String[] m : memory.recent(8)) hist.add(new String[]{m[0], m[1]});
+            final boolean visionWanted = img != null;
+            agent.orchestrate(userText, img, hist, provider, new AgentCore.OrchestrateCallback() {
+                @Override public void onFinal(String text, JSONObject scene) {
+                    memory.add("assistant", text);
+                    ui.post(() -> {
+                        if (scene != null) setScene(scene);
+                        js("window.BONO_SCENE&&BONO_SCENE(" + JSONObject.quote("{\"type\":\"emotion\",\"name\":\"excited\"}") + ")");
+                        String say = text;
+                        if (visionWanted && provider instanceof AgentCore.MockProvider
+                                && !say.contains("Parent")) {
+                            say += " (📷 زيد مفتاح AI فـ ⚙ Parent باش نحلل الصورة.)";
+                        }
+                        speakAndCaption(say);
+                    });
                 }
-            }
-            if (reply == null || reply.isEmpty()) {
-                JSONObject local = localBrain(userText, img != null);
-                reply = local.optString("text");
-                scene = local.optJSONObject("scene");
-                if (img != null && (endpoint.isEmpty() || apiKey.isEmpty())) {
-                    reply += " (📷 I took a photo — add an AI provider key in ⚙ Parent to analyse it.)";
-                }
-            }
-            final String finalReply = reply;
-            final JSONObject finalScene = scene;
-            memory.add("assistant", finalReply);
-            ui.post(() -> {
-                if (finalScene != null) setScene(finalScene);
-                js("window.BONO_SCENE&&BONO_SCENE(" + JSONObject.quote("{\"type\":\"emotion\",\"name\":\"excited\"}") + ")");
-                speakAndCaption(finalReply);
+                @Override public void onState(String s) { currentState = s; setState(s); }
             });
         }).start();
     }
@@ -663,12 +661,31 @@ public class MainActivity extends Activity implements SensorEventListener {
                         Toast.makeText(this, "Lock Task failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                     }
                 })
-                .setNeutralButton("Test network + Bluetooth", (d, w) -> parentNetTest())
+                .setNeutralButton("Agent tests + Net/BT", (d, w) -> runAgentTestsAndNet())
                 .setNegativeButton("Clear memory", (d, w) -> {
                     memory.wipe();
                     Toast.makeText(this, "Conversation memory cleared", Toast.LENGTH_SHORT).show();
                 })
                 .show();
+    }
+
+    private void runAgentTestsAndNet() {
+        if (agent == null) {
+            Toast.makeText(this, "Agent core unavailable", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Running agent acceptance tests…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            java.util.List<String> res = agent.runAcceptanceTests();
+            StringBuilder sb = new StringBuilder();
+            int pass = 0;
+            for (String r : res) { sb.append(r).append("\n"); if (r.startsWith("PASS")) pass++; }
+            final String title = "Agent tests: " + pass + "/" + res.size() + " PASS";
+            final String body = sb.toString();
+            ui.post(() -> new AlertDialog.Builder(this).setTitle(title)
+                    .setMessage(body)
+                    .setPositiveButton("OK", null).show());
+        }).start();
     }
 
     private void parentNetTest() {
@@ -717,6 +734,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (now - lastTiltMs < 120) return;
         lastTiltMs = now;
         float x = e.values[0] / 9.81f, y = e.values[1] / 9.81f;
+        if (agent != null) agent.onOrientation(e.values[0], e.values[1], e.values[2]);
         js("window.BONO_TILT&&BONO_TILT(" + x + "," + y + ")");
     }
     @Override public void onAccuracyChanged(Sensor s, int a) {}
