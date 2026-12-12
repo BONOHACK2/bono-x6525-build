@@ -538,8 +538,7 @@ import * as THREE from './three.module.min.js';
   }
   function frame2d(now){
     frames++;
-    if (now - lastFpsT > 1000){ frames = 0; lastFpsT = now; }).textContent = document.getElementById('fps') ? Math.round(frames * 1000 / (now - lastFpsT)) + ' fps' : '';
-    if (false) document.getElementById('fps').textContent = Math.round(frames * 1000 / (now - lastFpsT)) + ' fps'; frames = 0; lastFpsT = now; }
+    if (now - lastFpsT > 1000){ frames = 0; lastFpsT = now; }
     ctx.clearRect(0, 0, W, H);
     if (scene.type === 'shapes') drawShapes(now);
     drawGame();
@@ -556,9 +555,9 @@ import * as THREE from './three.module.min.js';
         game.items.forEach(function(it){
           if (!it.hit && Math.hypot(it.x * W - touches[id].x, it.y * H - touches[id].y) < it.r + 14){
             it.hit = true; game.found++;
-            (document.getElementById('score')||{style:{}}).textContent = '' + (window.__scoreText||'') = '⭐ ' + game.found + '/' + game.target;
+            (document.getElementById('score')||{style:{}}).textContent = '⭐ ' + game.found + '/' + game.target;
             if (window.AndroidBridge) AndroidBridge.onGameEvent(JSON.stringify({type:'count', found: game.found, target: game.target}));
-            if (game.found >= game.target) setTimeout(function(){ game = null; (document.getElementById('score')||{style:{}}).textContent = '' + (window.__scoreText||'') = ''; }, 2500);
+            if (game.found >= game.target) setTimeout(function(){ game = null; (document.getElementById('score')||{style:{}}).textContent = ''; }, 2500);
           }
         });
       }
@@ -581,7 +580,7 @@ import * as THREE from './three.module.min.js';
         var items = [];
         for (var i = 0; i < target; i++) items.push({x: slots[i % slots.length][0], y: slots[i % slots.length][1], r: 34, hit: false});
         game = {target: target, found: 0, items: items};
-        (document.getElementById('score')||{style:{}}).textContent = '' + (window.__scoreText||'') = '⭐ 0/' + target;
+        (document.getElementById('score')||{style:{}}).textContent = '⭐ 0/' + target;
         return;
       }
       if (s.type === 'shapes'){ scene = {type:'shapes', items:(s.items||[]).slice(0,12), colors:s.colors}; game = null; return; }
