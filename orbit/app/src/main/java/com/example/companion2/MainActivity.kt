@@ -349,7 +349,7 @@ class MainActivity : ComponentActivity() {
         gemini.onScreenPhoto = { deliver ->
             if (settings.screenSpotBack) snapBack(2048f, deliver) else gemini.onLook?.invoke(true, deliver) ?: deliver(null)
         }
-        gemini.onLook = { sharp, deliver -> lookPhoto(if (sharp) 1600f else 768f, deliver) }
+        gemini.onLook = { sharp, deliver -> lookPhoto(if (sharp) 1280f else 768f, deliver) }
 
         // Things you can ask for out loud ("goodnight", "that's all", "louder"…)
         gemini.onCommand = { name, args -> runOnUiThread { voiceCommand(name, args) } }

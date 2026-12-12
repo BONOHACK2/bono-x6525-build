@@ -63,6 +63,7 @@ class OpenAIRealtime(
     @Volatile private var responseActive = false
     @Volatile private var currentItemId = ""
     @Volatile private var playedSamples = 0L
+    @Volatile private var wantsSession = false
     @Volatile private var sessionTokens = 0L
     @Volatile private var compactRunning = false
     private val partialUser = StringBuilder()
@@ -156,6 +157,7 @@ class OpenAIRealtime(
 
     override fun start(greet: String?, fromWakeWord: Boolean, fastEar: Boolean) {
         if (!hasKey()) { status = "Add your OpenAI key in Settings"; return }
+        wantsSession = true
         wokenByName = fromWakeWord
         skipChunks = if (fromWakeWord && fastEar) 2 else 0
         if (warm && ready && socket != null) {
@@ -218,14 +220,14 @@ class OpenAIRealtime(
         ready = false
         speaker.stop()
         if (!active && !warm) return
-        if (transient && retries < 3 && (active || warm)) {
+        if (transient && retries < 6 && (wantsSession || warm)) {
             retries++
             retryPending = true
             status = "Reconnecting…"
             thread(name = "openai-reconnect") {
-                Thread.sleep(1200L * retries)
+                Thread.sleep(minOf(15000L, 1200L * (1L shl (retries - 1))))
                 retryPending = false
-                if (active || warm) connect()
+                if (wantsSession || warm) connect()
             }
         } else {
             warm = false
@@ -242,8 +244,8 @@ class OpenAIRealtime(
         val turnDetection = JSONObject()
             .put("type", "server_vad")
             .put("threshold", 0.5)
-            .put("prefix_padding_ms", 300)
-            .put("silence_duration_ms", 500)
+            .put("prefix_padding_ms", 200)
+            .put("silence_duration_ms", 350)
         val audioIn = JSONObject()
             .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
             .put("turn_detection", turnDetection)
@@ -278,6 +280,8 @@ class OpenAIRealtime(
     }
 
     override fun stop(why: String) {
+        wantsSession = false
+        saveRawTranscript()
         if (!warm) ConvoLog.end(why)
         warm = false
         writeDiary()
@@ -322,8 +326,9 @@ class OpenAIRealtime(
         } else if (level > settings.voiceThreshold) {
             lastHeard = now
         }
-        if (now - lastActivity > settings.quietTimeout * 1000) {
-            stop("Ended after a quiet spell · $TAP_HINT")
+        val quietLimit = maxOf(settings.quietTimeout * 1000, 600_000L)
+        if (now - lastActivity > quietLimit) {
+            stop("Ended after a long quiet spell · $TAP_HINT")
             return
         }
         if (ws != null) sendAudio(ws, sound)
@@ -493,6 +498,27 @@ class OpenAIRealtime(
             transcriptSpeaker = who
             transcript.append("$who: $words ")
         }
+    }
+
+    // Persist raw transcript so the next session can restore continuity.
+    private fun saveRawTranscript() {
+        try {
+            val text = synchronized(transcript) { transcript.toString() }
+            if (text.length < 80) return
+            val ws = workspace ?: return
+            val dir = java.io.File(ws.dir, "sessions").apply { mkdirs() }
+            val name = "transcript-" + java.time.LocalDateTime.now().toString().replace(":", "-") + ".md"
+            java.io.File(dir, name).writeText(text)
+        } catch (e: Exception) { }
+    }
+
+    private fun lastSessionTail(maxChars: Int = 1800): String {
+        return try {
+            val ws = workspace ?: return ""
+            val dir = java.io.File(ws.dir, "sessions")
+            val latest = dir.listFiles()?.filter { it.extension == "md" }?.maxByOrNull { it.name } ?: return ""
+            latest.readText().takeLast(maxChars)
+        } catch (e: Exception) { "" }
     }
 
     private fun writeDiary() {
@@ -816,6 +842,14 @@ class OpenAIRealtime(
                 if (mins >= 1) settings.heartbeatMinutes = mins.toFloat()
                 functionOutput(ws, callId, "Heartbeat ${if (settings.heartbeatOn) "on" else "off"}, every ${settings.heartbeatMinutes.toInt()} minutes.", resume = false)
             }
+            "set_language" -> {
+                val lang = args.optString("language").trim()
+                if (lang.isNotBlank()) {
+                    settings.langLock = lang
+                    sendJson(JSONObject().put("type", "session.update").put("session", sessionConfig()))
+                }
+                functionOutput(ws, callId, if (lang.isBlank()) "Which language?" else "ok", resume = lang.isBlank())
+            }
             "context_status" -> {
                 val cm = contextManager
                 val tr = synchronized(transcript) { transcript.toString() }
@@ -944,7 +978,18 @@ class OpenAIRealtime(
 
     // One still photo as a user message, so it is in order before the tool
     // output that refers to it. On-demand only: no continuous video upload.
-    private fun showPhoto(ws: WebSocket, jpeg: ByteArray, caption: String) {
+    private fun showPhoto(ws: WebSocket, jpegIn: ByteArray, caption: String) {
+        val jpeg = try {
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(jpegIn, 0, jpegIn.size)
+            if (bmp != null && (bmp.width > 1024 || bmp.height > 1024)) {
+                val scale = 1024f / maxOf(bmp.width, bmp.height)
+                val scaled = android.graphics.Bitmap.createScaledBitmap(bmp,
+                    (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+                val bos = java.io.ByteArrayOutputStream()
+                scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, bos)
+                bos.toByteArray()
+            } else jpegIn
+        } catch (e: Exception) { jpegIn }
         ConvoLog.photo("$caption (${jpeg.size / 1024} KB)")
         val data = Base64.encodeToString(jpeg, Base64.NO_WRAP)
         val item = JSONObject().put("type", "message").put("role", "user").put(
@@ -958,6 +1003,10 @@ class OpenAIRealtime(
     // Same personality/memory/rules block the Gemini fallback sends, so both
     // providers sound like the same Orbit.
     private fun instructions(): String = buildString {
+        val lang = settings.langLock.trim()
+        if (lang.isNotBlank()) {
+            append("IMPORTANT — locked conversation language: $lang. ALWAYS reply in $lang, even if the person mixes in English/French words. Never switch language unless they call set_language.\n\n")
+        }
         append("Your name is ${settings.companionName.trim().ifBlank { "Orbit" }}. ")
         append(
             "People call you Orbit or Orby. \"Orby\" isn't a real word, so it often comes through as " +
@@ -1090,7 +1139,7 @@ class OpenAIRealtime(
             moments.forEach { append("\n- $it") }
         }
         if (settings.memoryOn && settings.diaryOn) {
-            val recent = settings.diaryList().takeLast(20)
+            val recent = settings.diaryList().takeLast(8)
             if (recent.isNotEmpty()) {
                 append(
                     "\n\nYour diary of recent conversations with them (newest last). Use it like a friend " +
@@ -1103,6 +1152,9 @@ class OpenAIRealtime(
         workspace?.contextForInstructions()?.takeIf { it.isNotBlank() }?.let { append(it) }
         contextManager?.latestSummary()?.takeIf { it.isNotBlank() }?.let {
             append("\n\n## Summary of earlier conversations (compacted)\n$it")
+        }
+        lastSessionTail().takeIf { it.isNotBlank() }?.let {
+            append("\n\n## Tail of the previous conversation (continuity — pick up naturally, do not recite)\n$it")
         }
         val extra = extraContext()
         if (extra.isNotBlank()) append("\n\n$extra")
@@ -1269,6 +1321,7 @@ class OpenAIRealtime(
         f1("learn_note", "Save a verified lesson learned (from a correction, outcome, or discovery) to long-term learning memory.", "lesson", "string", "The lesson, one line.")
         f1("what_learned", "List lessons learned so far, optionally filtered by query.", "query", "string", "Filter words, or empty for all.")
         f1("forget_lesson", "Delete a learned lesson by id prefix (from what_learned search via memory ids).", "id", "string", "Lesson id prefix.")
+        f1("set_language", "Lock the conversation language when the person says to speak a specific language (Arabic, Darija, English, French...). Persists across sessions and applies immediately.", "language", "string", "Language to lock, e.g. 'Moroccan Darija (Arabic script)'.")
         cmd("context_status", "Report actual context usage (estimated tokens, budget, compactions) when asked.")
         cmd("context_compact", "Compact/summarize the conversation context when the person asks ('Compact your context', 'clear your memory of this chat'). Keeps a durable summary for future sessions.")
         f1("memory_search", "Search long-term memory for facts/preferences relevant to what the person is asking. Use before answering questions about what you remember.", "query", "string", "Words to search for.")
