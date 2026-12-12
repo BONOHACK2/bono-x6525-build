@@ -63,7 +63,7 @@ public class AgentCore {
             ContentValues v = new ContentValues();
             v.put("type", type); v.put("data", data == null ? "" : data);
             v.put("ts", System.currentTimeMillis());
-            db.getWritableDatabase().insert("events", null, v);
+            db.insert("events", null, v);
         } catch (Exception ignored) {}
         for (EventListener l : listeners) { try { l.onEvent(type, data); } catch (Exception ignored) {} }
         Log.i(TAG, "EV " + type + " " + (data == null ? "" : data.substring(0, Math.min(120, data.length()))));
@@ -119,9 +119,11 @@ public class AgentCore {
             }
             return r;
         }
-        private JSONObject obj(String k, String v) {
+        private JSONObject obj(String... kv) {
             JSONObject o = new JSONObject();
-            try { o.put(k, v); } catch (Exception ignored) {}
+            try {
+                for (int i = 0; i + 1 < kv.length; i += 2) o.put(kv[i], kv[i + 1]);
+            } catch (Exception ignored) {}
             return o;
         }
     }
