@@ -17,7 +17,10 @@
     {type:'function', name:'web_fetch', description:'Fetch an https page as text (untrusted content)', parameters:{type:'object', properties:{url:{type:'string'}}}},
     {type:'function', name:'world_create_object', description:'Create a 3D object in the world. kind: sphere|box|cylinder|cone|torus|icosahedron. color: hex number like 14443520. anim: spin|float|bounce.', parameters:{type:'object', properties:{name:{type:'string'}, kind:{type:'string'}, color:{type:'integer'}, x:{type:'number'}, y:{type:'number'}, z:{type:'number'}, anim:{type:'string'}}}},
     {type:'function', name:'world_remove_object', description:'Remove a 3D object by name', parameters:{type:'object', properties:{name:{type:'string'}}}},
-    {type:'function', name:'world_inspect', description:'List objects currently in the 3D world', parameters:{type:'object', properties:{}}}
+    {type:'function', name:'world_inspect', description:'List objects currently in the 3D world', parameters:{type:'object', properties:{}}},
+    {type:'function', name:'world_program', description:'Run structured generative program: steps JSON with set/repeat/if/upsert ops composing many objects', parameters:{type:'object', properties:{steps:{type:'string'}}}},
+    {type:'function', name:'world_create_character', description:'Create articulated character (head/torso/limbs) with walk/wave/idle animation', parameters:{type:'object', properties:{name:{type:'string'}, color:{type:'integer'}, x:{type:'number'}, y:{type:'number'}, z:{type:'number'}, anim:{type:'string'}}}},
+    {type:'function', name:'camera_move', description:'Move world camera to position (cinematic)', parameters:{type:'object', properties:{x:{type:'number'}, y:{type:'number'}, z:{type:'number'}}}}
   ];
 
   window.BONO_TOKEN = function(v){
@@ -46,7 +49,22 @@
   function setup(token){
     status('connecting…');
     pc = new RTCPeerConnection();
-    pc.ontrack = function(e){ document.getElementById('remoteAudio').srcObject = e.streams[0]; };
+    pc.ontrack = function(e){
+      document.getElementById('remoteAudio').srcObject = e.streams[0];
+      try {
+        var Ctx2 = window.AudioContext || window.webkitAudioContext;
+        var rctx = new Ctx2();
+        var rsrc = rctx.createMediaStreamSource(e.streams[0]);
+        var ran = rctx.createAnalyser(); ran.fftSize = 256;
+        rsrc.connect(ran);
+        var rbuf = new Uint8Array(ran.frequencyBinCount);
+        setInterval(function(){
+          ran.getByteTimeDomainData(rbuf);
+          var s = 0; for (var i = 0; i < rbuf.length; i++){ var v = (rbuf[i]-128)/128; s += v*v; }
+          window.__audioLevel = Math.min(1, Math.sqrt(s / rbuf.length) * 7);
+        }, 120);
+      } catch(err) {}
+    };
     pc.onconnectionstatechange = function(){
       status('rtc: ' + pc.connectionState);
       if (window.BONO_STATE) BONO_STATE(pc.connectionState === 'connected' ? 'listening' : 'idle');
@@ -54,6 +72,7 @@
     dc = pc.createDataChannel('oai-events');
     dc.onopen = function(){
       status('live ●');
+      var md = document.getElementById('micdot'); if (md) md.style.display = 'block';
       dc.send(JSON.stringify({type:'session.update', session:{
         type:'realtime', model: MODEL,
         output_audio:{voice: VOICE},
@@ -128,6 +147,8 @@
     if (pc) { try { pc.close(); } catch(e) {} }
     pc = null; dc = null; localStream = null;
     status('');
+    var md2 = document.getElementById('micdot'); if (md2) md2.style.display = 'none';
+    window.__audioLevel = 0;
     if (window.BONO_STATE) BONO_STATE('idle');
   };
 

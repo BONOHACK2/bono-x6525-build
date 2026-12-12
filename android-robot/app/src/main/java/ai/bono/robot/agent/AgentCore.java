@@ -387,6 +387,18 @@ public class AgentCore {
                 writeFile(sk, "---\nname: counting-games\ndescription: star counting game for toddlers\nactivation: count, عد\ntools: []\nversion: 1\n---\nWhen the child asks to count, reply with a countGame scene directive and encourage tapping each star.\n");
             }
             importSkillFile(sk);
+            File wsk = new File(workspace, "skills/world-authoring.md");
+            if (!wsk.exists()) {
+                writeFile(wsk, "---\nname: world-authoring\ndescription: generative 3D world authoring (geometry, characters, physics, cameras, programs)\nactivation: world, create, build, object, character, animate\ntools: [\"object_create\",\"object_update\",\"object_remove\",\"world_program\",\"world_create_character\",\"camera_move\",\"world_inspect\"]\nversion: 1\n---\n"
+                        + "You author living procedural 3D worlds in real time while speaking. Tools:\n"
+                        + "- object_create/object_update: primitives (sphere|box|cylinder|cone|torus|icosahedron|capsule|plane), kind=character|path|text for articulated characters, tubes along points, and canvas-text panels.\n"
+                        + "- animation_create: spin|float|bounce|morph|walk|wave. physics_configure: gravity/mass/restitution; collisions and floor bounce are simulated locally.\n"
+                        + "- world_program: structured steps with vars, arithmetic expressions, bounded repeat (<=60) and if conditions - compose many objects in one call.\n"
+                        + "- camera_move: cinematic camera tweens. world_inspect: read current objects/camera to self-correct.\n"
+                        + "Compose freely: combine primitives into characters, machines, vehicles, landscapes. No templates - invent from geometry, materials, lights and motion. Keep speech short while building progressively; never wait for the full reply before creating.\n");
+            }
+            importSkillFile(wsk);
+
         } catch (Exception e) {
             Log.e(TAG, "seed workspace failed", e);
         }
@@ -1085,6 +1097,26 @@ public class AgentCore {
                 }));
         // Realtime-facing aliases
         toolMap.put("world_create_object", toolMap.get("object_create"));
+        toolMap.put("world_program", new ToolDef("world_program", "Run a structured generative program (vars/expressions/bounded repeat/if) creating world objects", "write",
+                schema("steps:string"), a -> {
+                    JSONObject op = new JSONObject().put("op", "program");
+                    try { op.put("steps", new JSONArray(a.optString("steps", "[]"))); } catch (Exception e) { return err("steps must be a JSON array"); }
+                    return worldExec(op);
+                }));
+        toolMap.put("world_create_character", new ToolDef("world_create_character", "Create an articulated procedural character (head/torso/arms/legs pivots, walk/wave animation)", "write",
+                schema("name:string", "color:integer", "x:number", "y:number", "z:number", "anim:string"), a -> {
+                    JSONObject op = new JSONObject().put("op", "upsert").put("kind", "character");
+                    copyWorldArgs(op, a);
+                    return worldExec(op);
+                }));
+        toolMap.put("camera_move", new ToolDef("camera_move", "Move the world camera (cinematic tween)", "write",
+                schema("x:number", "y:number", "z:number", "durationMs:integer"), a -> {
+                    JSONObject op = new JSONObject().put("op", "camera");
+                    copyWorldArgs(op, a);
+                    if (a.has("durationMs")) op.put("durationMs", a.optLong("durationMs", 1200));
+                    return worldExec(op);
+                }));
+
         toolMap.put("world_remove_object", toolMap.get("object_remove"));
     }
 

@@ -188,9 +188,16 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (!t.isEmpty()) { input.setText(""); sendChat(t); }
         });
         addBarBtn(bar, "⚙", v -> parentGate());
+        View parentCorner = new View(this);
+        parentCorner.setBackgroundColor(0x00000000);
+        parentCorner.setOnClickListener(v -> parentGate());
+        FrameLayout.LayoutParams cornerLp = new FrameLayout.LayoutParams(260, 200);
+        cornerLp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+        root.addView(parentCorner, cornerLp);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         lp.gravity = android.view.Gravity.BOTTOM;
+        bar.setVisibility(View.GONE); // immersive default: dev controls live in parent panel
         root.addView(bar, lp);
         setContentView(root);
         hideSystemUi();
@@ -199,6 +206,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         SensorManager sm = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         Sensor acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         if (acc != null) sm.registerListener(this, acc, SensorManager.SENSOR_DELAY_GAME);
+        Sensor rot = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+        if (rot != null) sm.registerListener(this, rot, SensorManager.SENSOR_DELAY_GAME);
     }
 
     private void addBarBtn(LinearLayout bar, String label, View.OnClickListener cb) {
@@ -972,6 +981,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                 Toast.makeText(this, "Lock Task failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
         });
+        final EditText devMsgField = field("Dev message to agent (transcript stays in parent area)", "");
+        col.addView(devMsgField);
+        addBtn(col, "➤ Send dev message", v -> {
+            String m = devMsgField.getText().toString().trim();
+            if (!m.isEmpty()) { devMsgField.setText(""); sendChat(m); }
+        });
         addBtn(col, "🧹 Clear conversation memory", v -> {
             memory.wipe();
             Toast.makeText(this, "Conversation memory cleared", Toast.LENGTH_SHORT).show();
@@ -1045,6 +1060,14 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     // ---------- motion sensors -> graphics tilt ----------
     @Override public void onSensorChanged(SensorEvent e) {
+        if (e.sensor.getType() == Sensor.TYPE_GAME_ROTATION_VECTOR) {
+            long now = System.currentTimeMillis();
+            if (now - lastTiltMs < 90) return;
+            float x = e.values[0], y = e.values[1], z = e.values[2];
+            float w = e.values.length > 3 ? e.values[3] : (float) Math.sqrt(Math.max(0, 1 - x*x - y*y - z*z));
+            js("window.BONO_ORIENT&&BONO_ORIENT([" + w + "," + x + "," + y + "," + z + "])");
+            return;
+        }
         if (e.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
         long now = System.currentTimeMillis();
         if (now - lastTiltMs < 120) return;

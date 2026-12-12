@@ -8,17 +8,15 @@
   html,body{margin:0;padding:0;background:#000;color:#dbeafe;font-family:sans-serif;overflow:hidden;height:100%}
   #gl{position:absolute;inset:0;width:100%;height:100%;display:block}
   #c2d{position:absolute;inset:0;pointer-events:none}
-  #hud{position:absolute;top:10px;left:12px;font-size:14px;line-height:1.5;text-shadow:0 1px 3px #000;pointer-events:none}
-  #state{color:#7dd3fc;font-weight:bold}
-  #caption{position:absolute;left:0;right:0;bottom:74px;text-align:center;font-size:20px;line-height:1.4;padding:8px 18px;color:#fff;text-shadow:0 2px 6px #000;pointer-events:none}
-  #score{color:#fbbf24;font-weight:bold}
-  #rt{position:absolute;top:10px;right:12px;font-size:13px;color:#f87171;text-shadow:0 1px 3px #000;pointer-events:none;text-align:right}
+  #caption{position:absolute;left:0;right:0;bottom:26px;text-align:center;font-size:22px;line-height:1.45;padding:8px 22px;color:#fff;text-shadow:0 2px 8px #000;pointer-events:none;display:none}
+  #rt{position:absolute;top:8px;right:10px;font-size:11px;color:rgba(248,113,113,0.85);pointer-events:none;text-align:right;max-width:55%}
+  #micdot{position:absolute;top:10px;left:12px;width:9px;height:9px;border-radius:50%;background:#f87171;display:none;box-shadow:0 0 8px #f87171}
 </style>
 </head>
 <body>
 <canvas id="gl"></canvas>
 <canvas id="c2d"></canvas>
-<div id="hud"><span id="state">idle</span><br><span id="fps">— fps</span> <span id="score"></span></div>
+<div id="micdot"></div>
 <div id="rt"></div>
 <div id="caption"></div>
 <audio id="remoteAudio" autoplay></audio>
@@ -28,81 +26,123 @@
 import * as THREE from './three.module.min.js';
 (function(){
   var canvas = document.getElementById('gl');
-  var renderer;
-  try {
-    renderer = new THREE.WebGLRenderer({canvas: canvas, antialias: true});
-  } catch(e) {
-    document.getElementById('rt').textContent = 'WebGL fail: ' + e;
-    return;
-  }
+  var renderer = new THREE.WebGLRenderer({canvas: canvas, antialias: true, powerPreference: 'high-performance'});
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-  function fit(){ renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
   var scene = new THREE.Scene();
   scene.background = new THREE.Color(0x000000);
-  var camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 120);
+  var camera = new THREE.PerspectiveCamera(58, innerWidth/innerHeight, 0.1, 300);
   camera.position.set(0, 0.4, 7);
-  addEventListener('resize', function(){ fit(); });
-  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
-  var key = new THREE.DirectionalLight(0xffffff, 1.8); key.position.set(4, 6, 6); scene.add(key);
-  var rim = new THREE.DirectionalLight(0x88aaff, 0.7); rim.position.set(-5, -2, -4); scene.add(rim);
+  function fit(){ renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+  addEventListener('resize', fit); fit();
 
-  // Procedural starfield
-  var starGeo = new THREE.BufferGeometry();
-  var pts = [];
-  for (var i = 0; i < 1100; i++) pts.push((Math.random()-0.5)*70, (Math.random()-0.5)*42, -6-Math.random()*34);
-  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-  var stars = new THREE.Points(starGeo, new THREE.PointsMaterial({color: 0xffffff, size: 0.09}));
-  stars.name = 'bono-stars';
-  scene.add(stars);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+  var key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(4, 6, 6); scene.add(key);
+  var rim = new THREE.DirectionalLight(0x88aaff, 0.8); rim.position.set(-5, -2, -4); scene.add(rim);
 
-  var objects = {};   // agent-created objects
+  // ---- Living universe: layered stars (3 depth shells), procedural nebula dome, spiral galaxy ----
+  function starPoints(count, spread, size, colorHex, opacity){
+    var g = new THREE.BufferGeometry(); var pts = [];
+    for (var i = 0; i < count; i++) pts.push((Math.random()-0.5)*spread, (Math.random()-0.5)*spread*0.62, -Math.random()*spread*0.8);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    var m = new THREE.PointsMaterial({color: colorHex, size: size, transparent: true, opacity: opacity, depthWrite: false});
+    var p = new THREE.Points(g, m); p.name = 'stars-' + size; return p;
+  }
+  var starShells = [
+    starPoints(500, 60, 0.16, 0xffffff, 0.95),
+    starPoints(800, 110, 0.22, 0xcfe4ff, 0.75),
+    starPoints(1200, 190, 0.3, 0x9db8ff, 0.5)
+  ];
+  starShells.forEach(function(s){ scene.add(s); });
+
+  // Nebula dome: lightweight procedural fbm shader on inside of big sphere
+  var nebulaUniforms = { uTime: {value: 0}, uLevel: {value: 0} };
+  var nebula = new THREE.Mesh(
+    new THREE.SphereGeometry(120, 32, 24),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, transparent: true,
+      uniforms: nebulaUniforms,
+      vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+      fragmentShader: [
+        'varying vec3 vP; uniform float uTime; uniform float uLevel;',
+        'float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }',
+        'float noise(vec3 p){ vec3 i = floor(p); vec3 f = fract(p); f = f*f*(3.0-2.0*f);',
+        ' return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x), mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x), f.y),',
+        ' mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x), mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x), f.y), f.z); }',
+        'float fbm(vec3 p){ float v = 0.0; float a = 0.55; for(int i=0;i<4;i++){ v += a * noise(p); p *= 2.07; a *= 0.5; } return v; }',
+        'void main(){ vec3 d = normalize(vP); float n = fbm(d * 3.0 + vec3(uTime * 0.012, uTime * 0.008, 0.0));',
+        ' float band = smoothstep(0.35, 0.95, n);',
+        ' vec3 col = mix(vec3(0.02,0.03,0.10), vec3(0.16,0.10,0.34), band);',
+        ' col = mix(col, vec3(0.05,0.22,0.30), smoothstep(0.55,0.95,fbm(d*5.0 - uTime*0.01)) * 0.7);',
+        ' col += vec3(0.10,0.16,0.22) * uLevel * band;',
+        ' gl_FragColor = vec4(col, 0.55 + band * 0.4); }'
+      ].join('\n')
+    })
+  );
+  nebula.name = 'bono-nebula';
+  scene.add(nebula);
+
+  // Spiral galaxy: points along logarithmic arms
+  function makeGalaxy(cx, cy, cz, radius, arms, tilt){
+    var count = 2600, pos = [], col = [];
+    var c1 = new THREE.Color(0x9db8ff), c2 = new THREE.Color(0xffd9a0), tmp = new THREE.Color();
+    for (var i = 0; i < count; i++){
+      var arm = i % arms;
+      var r = Math.pow(Math.random(), 1.6) * radius;
+      var a = (arm / arms) * Math.PI * 2 + r * 0.55 + (Math.random()-0.5) * 0.55;
+      var x = Math.cos(a) * r, z = Math.sin(a) * r;
+      var y = (Math.random()-0.5) * (0.35 + (radius - r) * 0.05);
+      pos.push(cx + x, cy + y, cz + z);
+      tmp.copy(c1).lerp(c2, Math.random() * 0.7);
+      col.push(tmp.r, tmp.g, tmp.b);
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    var pts = new THREE.Points(g, new THREE.PointsMaterial({size: 0.11, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false}));
+    pts.rotation.x = tilt;
+    pts.userData.spin = 0.01 + Math.random() * 0.02;
+    scene.add(pts);
+    return pts;
+  }
+  var galaxies = [
+    makeGalaxy(-16, 5, -34, 7.5, 2, 0.9),
+    makeGalaxy(15, -4, -42, 6.0, 3, 1.25),
+    makeGalaxy(2, 9, -55, 9.0, 2, 0.5)
+  ];
+
+  // Origami-ish ambient orbiters (kept subtle, part of environment not characters)
   var orbiters = [];
   var cols = [0x38bdf8, 0xfbbf24, 0x34d399, 0xf472b6, 0xa78bfa];
   for (var j = 0; j < 5; j++) {
-    var geo = j % 2 === 0 ? new THREE.TorusGeometry(0.45, 0.16, 14, 28) : new THREE.IcosahedronGeometry(0.46, 0);
-    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: cols[j], metalness: 0.35, roughness: 0.3, emissive: cols[j], emissiveIntensity: 0.22}));
+    var geo = j % 2 === 0 ? new THREE.TorusGeometry(0.4, 0.14, 12, 24) : new THREE.IcosahedronGeometry(0.4, 0);
+    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: cols[j], metalness: 0.3, roughness: 0.35, emissive: cols[j], emissiveIntensity: 0.16}));
     m.name = 'orbiter-' + j;
-    m.userData.orbit = {r: 2.1 + j * 0.5, s: 0.28 + j * 0.07, p: j * 1.3};
-    scene.add(m);
-    orbiters.push(m);
+    m.userData.orbit = {r: 2.4 + j * 0.55, s: 0.2 + j * 0.05, p: j * 1.35};
+    scene.add(m); orbiters.push(m);
   }
 
-  var t0 = performance.now();
-  var camGoal = {x: 0, y: 0.4};
-  function tick(now){
-    var t = (now - t0) / 1000;
-    stars.rotation.z = t * 0.005;
-    orbiters.forEach(function(m, i){
-      var o = m.userData.orbit;
-      m.position.set(Math.cos(t * o.s + o.p) * o.r, Math.sin(t * 0.7 + o.p) * 0.85, Math.sin(t * o.s + o.p) * o.r - 2);
-      m.rotation.x = t * 0.6 + i; m.rotation.y = t * 0.8 + i;
-    });
-    Object.keys(objects).forEach(function(name){
-      var m = objects[name]; if (!m) return;
-      var u = m.userData;
-      if (u.anim === 'spin') m.rotation.y += 0.012 * (u.animSpeed || 1);
-      else if (u.anim === 'float') m.position.y = u.baseY + Math.sin(t * 1.4 * (u.animSpeed||1)) * 0.35;
-      else if (u.anim === 'bounce') m.position.y = u.baseY + Math.abs(Math.sin(t * 2 * (u.animSpeed||1))) * 0.7;
-      if (u.gravity) {
-        u.velY = (u.velY || 0) - u.gravity * 0.016;
-        m.position.y += u.velY * 0.016;
-        if (m.position.y < -3) { m.position.y = -3; u.velY *= -0.55; }
-      }
-    });
-    // smooth camera response to device tilt (orientation), no world rebuild
-    var tilt = window.__tilt || {x: 0, y: 0};
-    camGoal.x += ((tilt.x * 0.9) - camGoal.x) * 0.06;
-    camGoal.y += ((0.4 + tilt.y * 0.5) - camGoal.y) * 0.06;
-    camera.position.x = camGoal.x;
-    camera.position.y = camGoal.y;
-    camera.lookAt(0, 0, -2);
-    renderer.render(scene, camera);
-    requestAnimationFrame(tick);
+  // Shooting stars (recycled streaks)
+  var meteors = [];
+  for (var mi = 0; mi < 3; mi++){
+    var mm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.03, 0.03), new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: 0}));
+    mm.userData = {next: performance.now() + 3000 + mi * 7000, vx: 0, vy: 0, life: 0};
+    scene.add(mm); meteors.push(mm);
   }
-  fit();
-  requestAnimationFrame(tick);
 
-  function makeMesh(op, name){
+  var objects = {};      // agent-created meshes/groups
+  var particles = [];    // particle systems {points, vel[], life}
+  var lights = {};
+  var camAnim = null;    // {fromPos,toPos,fromT,toT,start,dur}
+  var camOffset = {az: 0, el: 0.06};
+  var camQuatTarget = new THREE.Quaternion();
+  var camQuatInit = new THREE.Quaternion();
+  var hasOrient = false;
+
+  function matFor(op){
+    var color = (typeof op.color === 'number') ? op.color : 0x38bdf8;
+    return new THREE.MeshStandardMaterial({color: color, metalness: 0.35, roughness: 0.32, emissive: color, emissiveIntensity: 0.14});
+  }
+  function meshFor(op, name){
     var kind = (op.kind || 'sphere').toString().toLowerCase();
     var geo;
     if (kind === 'box' || kind === 'cube') geo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
@@ -110,40 +150,355 @@ import * as THREE from './three.module.min.js';
     else if (kind === 'cone') geo = new THREE.ConeGeometry(0.5, 1.1, 24);
     else if (kind === 'torus') geo = new THREE.TorusGeometry(0.5, 0.18, 14, 28);
     else if (kind === 'icosahedron') geo = new THREE.IcosahedronGeometry(0.55, 0);
+    else if (kind === 'capsule') geo = new THREE.CapsuleGeometry(0.32, 0.7, 6, 14);
+    else if (kind === 'plane') geo = new THREE.PlaneGeometry(1.6, 1.0);
     else geo = new THREE.SphereGeometry(0.5, 28, 20);
-    var color = (typeof op.color === 'number') ? op.color : 0x38bdf8;
-    var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: color, metalness: 0.35, roughness: 0.3, emissive: color, emissiveIntensity: 0.18}));
+    var mesh = new THREE.Mesh(geo, matFor(op));
     mesh.name = name;
     mesh.position.set(op.x||0, op.y||0, (op.z!==undefined?op.z:-2));
     mesh.rotation.set(op.rx||0, op.ry||0, op.rz||0);
     mesh.scale.set(op.sx||1, op.sy||1, op.sz||1);
-    mesh.userData = {anim: op.anim||'', animSpeed: op.animSpeed||1, velY: op.velY||0, gravity: op.gravity||0, baseY: mesh.position.y};
+    mesh.userData = {anim: op.anim||'', animSpeed: op.animSpeed||1, vel: new THREE.Vector3(op.vx||0, op.vy||0, op.vz||0),
+      gravity: op.gravity||0, mass: op.mass||1, restitution: (op.restitution!==undefined?op.restitution:0.55),
+      radius: op.radius||0.55, baseY: mesh.position.y, phase: Math.random()*6.28};
+    return mesh;
+  }
+  function removeObj(name){
+    if (objects[name]){ scene.remove(objects[name]); delete objects[name]; }
+    if (lights[name]){ scene.remove(lights[name]); delete lights[name]; }
+  }
+
+  function makeCharacter(op, name){
+    var g = new THREE.Group(); g.name = name;
+    var color = (typeof op.color === 'number') ? op.color : 0x38bdf8;
+    var skin = new THREE.MeshStandardMaterial({color: color, roughness: 0.55, metalness: 0.1, emissive: color, emissiveIntensity: 0.08});
+    var dark = new THREE.MeshStandardMaterial({color: 0x141a24, roughness: 0.6});
+    function part(geo, mat, x, y, z, parent){
+      var mm = new THREE.Mesh(geo, mat); mm.position.set(x, y, z); (parent||g).add(mm); return mm;
+    }
+    // torso + head
+    part(new THREE.CapsuleGeometry(0.34, 0.55, 6, 16), skin, 0, 0.15, 0, g);
+    var head = part(new THREE.SphereGeometry(0.3, 24, 18), skin, 0, 0.95, 0, g); head.name = 'head';
+    // eyes
+    part(new THREE.SphereGeometry(0.045, 10, 8), dark, -0.11, 1.0, 0.26, g);
+    part(new THREE.SphereGeometry(0.045, 10, 8), dark, 0.11, 1.0, 0.26, g);
+    // arms as pivot groups at shoulders (articulated)
+    function limb(x, y, len, rad, mat){
+      var pivot = new THREE.Group(); pivot.position.set(x, y, 0); g.add(pivot);
+      var seg = new THREE.Mesh(new THREE.CapsuleGeometry(rad, len, 4, 10), mat);
+      seg.position.y = -len/2 - rad; pivot.add(seg);
+      return pivot;
+    }
+    var armL = limb(-0.42, 0.45, 0.42, 0.09, skin);
+    var armR = limb(0.42, 0.45, 0.42, 0.09, skin);
+    var legL = limb(-0.18, -0.35, 0.4, 0.11, dark);
+    var legR = limb(0.18, -0.35, 0.4, 0.11, dark);
+    g.position.set(op.x||0, op.y||0, (op.z!==undefined?op.z:-2));
+    var sc = op.scale || 1; g.scale.set(sc, sc, sc);
+    g.userData = {character: true, rig: {armL: armL, armR: armR, legL: legL, legR: legR, head: head},
+      anim: op.anim || 'walk', animSpeed: op.animSpeed || 1, vel: new THREE.Vector3(op.vx||0, op.vy||0, op.vz||0),
+      gravity: op.gravity||0, mass: op.mass||1, restitution: 0.4, radius: 0.6*sc, baseY: g.position.y, phase: Math.random()*6.28};
+    return g;
+  }
+
+  function makePath(op, name){
+    var pts = (op.points || []).map(function(p){ return new THREE.Vector3(p[0]||0, p[1]||0, p[2]||0); });
+    if (pts.length < 2) pts = [new THREE.Vector3(-1,0,-2), new THREE.Vector3(1,0.5,-2)];
+    var curve = new THREE.CatmullRomCurve3(pts, !!op.closed);
+    var geo = new THREE.TubeGeometry(curve, 48, op.thickness || 0.045, 8, !!op.closed);
+    var color = (typeof op.color === 'number') ? op.color : 0xfbbf24;
+    var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: color, emissive: color, emissiveIntensity: 0.35, roughness: 0.3}));
+    mesh.name = name;
+    mesh.userData = {anim: op.anim||'', animSpeed: op.animSpeed||1, vel: new THREE.Vector3(0,0,0), gravity: 0, mass: 1, restitution: 0.5, radius: 0.4, baseY: 0, phase: 0};
     return mesh;
   }
 
+  function makeTextPanel(op, name){
+    var text = (op.text || '✦').toString().slice(0, 80);
+    var c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    var g2 = c.getContext('2d');
+    g2.fillStyle = 'rgba(10,14,24,0.92)'; g2.fillRect(0,0,512,256);
+    g2.strokeStyle = 'rgba(125,211,252,0.9)'; g2.lineWidth = 6; g2.strokeRect(8,8,496,240);
+    g2.fillStyle = '#ffffff'; g2.font = 'bold 64px sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+    var words = text.split(' '), line = '', lines = [], i;
+    for (i = 0; i < words.length; i++){ var test = line ? line + ' ' + words[i] : words[i]; if (g2.measureText(test).width > 460 && line){ lines.push(line); line = words[i]; } else line = test; }
+    lines.push(line);
+    lines.slice(0, 3).forEach(function(ln, li){ g2.fillText(ln, 256, 128 + (li - (Math.min(3,lines.length)-1)/2) * 72); });
+    var tex = new THREE.CanvasTexture(c);
+    var mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1), new THREE.MeshBasicMaterial({map: tex, transparent: true}));
+    mesh.name = name;
+    mesh.position.set(op.x||0, op.y||0, (op.z!==undefined?op.z:-2));
+    mesh.userData = {anim: op.anim||'float', animSpeed: op.animSpeed||1, vel: new THREE.Vector3(0,0,0), gravity: 0, mass: 1, restitution: 0.5, radius: 0.8, baseY: mesh.position.y, phase: Math.random()*6.28};
+    return mesh;
+  }
+
+  function spawnParticles(op){
+    var count = Math.min(600, Math.max(10, op.count || 160));
+    var origin = new THREE.Vector3(op.x||0, op.y||0, (op.z!==undefined?op.z:-2));
+    var g = new THREE.BufferGeometry();
+    var pos = new Float32Array(count * 3); var vel = [];
+    for (var i = 0; i < count; i++){
+      pos[i*3] = origin.x; pos[i*3+1] = origin.y; pos[i*3+2] = origin.z;
+      var th = Math.random() * Math.PI * 2, ph = Math.acos(2*Math.random()-1), sp = 0.4 + Math.random() * 1.6;
+      vel.push(new THREE.Vector3(Math.sin(ph)*Math.cos(th)*sp, Math.cos(ph)*sp, Math.sin(ph)*Math.sin(th)*sp));
+    }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    var color = (typeof op.color === 'number') ? op.color : 0xfbbf24;
+    var pts = new THREE.Points(g, new THREE.PointsMaterial({color: color, size: 0.06, transparent: true, opacity: 0.95}));
+    pts.userData = {vel: vel, life: 0, ttl: op.ttl || 260};
+    scene.add(pts);
+    particles.push(pts);
+    return pts;
+  }
+
+  // ---- tiny safe expression evaluator (numbers, vars, + - * / %, parens) ----
+  function evalExpr(expr, vars){
+    var tokens = String(expr).match(/[0-9]*\.?[0-9]+|[a-zA-Z_][a-zA-Z0-9_]*/g) || [];
+    var cleaned = String(expr).replace(/[^0-9a-zA-Z_\.\+\-\*\/%() ]/g, '');
+    if (cleaned !== String(expr)) throw new Error('bad expr');
+    var pos = 0;
+    function peek(){ return tokens[pos]; }
+    function next(){ return tokens[pos++]; }
+    function parseExpr(){
+      var v = parseTerm();
+      while (peek() === '+' || peek() === '-'){ var op = next(); var r = parseTerm(); v = op === '+' ? v + r : v - r; }
+      return v;
+    }
+    function parseTerm(){
+      var v = parseFactor();
+      while (peek() === '*' || peek() === '/' || peek() === '%'){ var op = next(); var r = parseFactor(); v = op === '*' ? v * r : op === '/' ? (r === 0 ? 0 : v / r) : v % r; }
+      return v;
+    }
+    function parseFactor(){
+      var tok = next();
+      if (tok === '('){ var v = parseExpr(); if (next() !== ')') throw new Error('paren'); return v; }
+      if (tok === '-') return -parseFactor();
+      if (tok === undefined) return 0;
+      if (/^[0-9]/.test(tok)) return parseFloat(tok);
+      return (vars && typeof vars[tok] === 'number') ? vars[tok] : 0;
+    }
+    return parseExpr();
+  }
+
+  var programVars = {};
   window.BONO_WORLD_EXEC = function(json){
     try {
       var op = JSON.parse(json);
       var name = op.name || ('obj-' + Math.random().toString(36).slice(2, 8));
-      if (op.op === 'list') return JSON.stringify({ok:true, objects: Object.keys(objects).concat(orbiters.map(function(m){return m.name;}))});
-      if (op.op === 'clear'){
-        Object.keys(objects).forEach(function(n){ scene.remove(objects[n]); });
-        objects = {};
-        return JSON.stringify({ok:true, cleared:true});
+      if (op.op === 'list') {
+        var lst = Object.keys(objects).map(function(n){
+          var m = objects[n];
+          return {name:n, x:m.position.x, y:m.position.y, z:m.position.z, anim:(m.userData.anim||''), kind:(m.userData.character?'character':'mesh')};
+        });
+        return JSON.stringify({ok:true, objects: lst, camera:{x:camera.position.x, y:camera.position.y, z:camera.position.z}, fpsApprox: Math.round(1000/Math.max(1,avgDt))});
       }
-      if (op.op === 'remove'){
-        if (objects[name]){ scene.remove(objects[name]); delete objects[name]; }
-        return JSON.stringify({ok:true, removed:name});
-      }
+      if (op.op === 'clear'){ Object.keys(objects).forEach(removeObj); return JSON.stringify({ok:true, cleared:true}); }
+      if (op.op === 'remove'){ removeObj(name); return JSON.stringify({ok:true, removed:name}); }
       if (op.op === 'upsert' || op.op === 'create' || op.op === 'update'){
-        var mesh = makeMesh(op, name);
-        if (objects[name]) scene.remove(objects[name]);
-        scene.add(mesh);
-        objects[name] = mesh;
+        if (objects[name]) removeObj(name);
+        var mesh = op.kind === 'character' ? makeCharacter(op, name)
+          : op.kind === 'path' ? makePath(op, name)
+          : op.kind === 'text' ? makeTextPanel(op, name)
+          : meshFor(op, name);
+        scene.add(mesh); objects[name] = mesh;
         return JSON.stringify({ok:true, name:name});
+      }
+      if (op.op === 'particles'){ spawnParticles(op); return JSON.stringify({ok:true, spawned:true}); }
+      if (op.op === 'light'){
+        var pl = new THREE.PointLight((typeof op.color==='number'?op.color:0xffffff), op.intensity||12, op.distance||18, 1.6);
+        pl.position.set(op.x||0, op.y||0, op.z||0); pl.name = name; scene.add(pl); lights[name] = pl;
+        return JSON.stringify({ok:true, name:name});
+      }
+      if (op.op === 'camera'){
+        camAnim = {fx: camera.position.x, fy: camera.position.y, fz: camera.position.z,
+          tx: (op.x!==undefined?op.x:camera.position.x), ty: (op.y!==undefined?op.y:0.4), tz: (op.z!==undefined?op.z:7),
+          t0: performance.now(), dur: Math.max(200, op.durationMs||1200)};
+        return JSON.stringify({ok:true, camera:'moving'});
+      }
+      if (op.op === 'program'){
+        var steps = Array.isArray(op.steps) ? op.steps : [];
+        var executed = runProgram(steps, op.vars || {});
+        return JSON.stringify({ok:true, executed: executed, vars: programVars});
+      }
+      if (op.op === 'setlimb'){
+        var ch = objects[name];
+        if (!ch || !ch.userData.rig) return JSON.stringify({ok:false, error:'no such character'});
+        var rig = ch.userData.rig;
+        var limbName = op.limb || 'armR';
+        var limb = rig[limbName];
+        if (!limb) return JSON.stringify({ok:false, error:'no limb ' + limbName});
+        limb.rotation.x = op.rx || 0; limb.rotation.z = op.rz || 0;
+        return JSON.stringify({ok:true});
       }
       return JSON.stringify({ok:false, error:'unknown world op'});
     } catch(e){ return JSON.stringify({ok:false, error:String(e)}); }
+  };
+
+  function runProgram(steps, vars){
+    var count = 0;
+    function execStep(st){
+      if (!st || typeof st !== 'object' || count > 400) return;
+      count++;
+      if (typeof st.set === 'string'){
+        programVars[st.set] = (typeof st.value === 'number') ? st.value : evalExpr(st.value, vars);
+        vars[st.set] = programVars[st.set];
+        return;
+      }
+      if (typeof st.repeat === 'number' && Array.isArray(st.do)){
+        var n = Math.max(0, Math.min(60, st.repeat|0));
+        for (var i = 0; i < n; i++){ vars.i = i; st.do.forEach(execStep); }
+        return;
+      }
+      if (st.if && Array.isArray(st.then)){
+        var lhs = (typeof st.if.lhs === 'number') ? st.if.lhs : evalExpr(st.if.lhs, vars);
+        var rhs = (typeof st.if.rhs === 'number') ? st.if.rhs : evalExpr(st.if.rhs, vars);
+        var c = false;
+        if (st.if.op === '<') c = lhs < rhs; else if (st.if.op === '>') c = lhs > rhs;
+        else if (st.if.op === '<=') c = lhs <= rhs; else if (st.if.op === '>=') c = lhs >= rhs;
+        else c = lhs === rhs;
+        if (c) st.then.forEach(execStep);
+        return;
+      }
+      if (st.op){
+        var resolved = {};
+        Object.keys(st).forEach(function(k){
+          var v = st[k];
+          resolved[k] = (typeof v === 'string' && /[+\-*]/.test(v) && /[0-9a-zA-Z_]/.test(v) && !/^(sphere|box|cylinder|cone|torus|icosahedron|capsule|plane|spin|float|bounce|walk|idle|character|path|text)$/.test(v))
+            ? numOr(v, vars) : v;
+        });
+        window.BONO_WORLD_EXEC(JSON.stringify(resolved));
+        return;
+      }
+    }
+    function numOr(v, vars2){
+      try { var r = evalExpr(v, vars2); return isFinite(r) ? r : v; } catch(e){ return v; }
+    }
+    steps.forEach(execStep);
+    return count;
+  }
+
+  var avgDt = 16.7;
+  var lastT = performance.now();
+  var tiltSmooth = {x:0, y:0, z:9.81};
+  var qTmp = new THREE.Quaternion();
+  function tick(now){
+    var dtMs = now - lastT; lastT = now;
+    avgDt = avgDt * 0.95 + Math.min(80, dtMs) * 0.05;
+    // adaptive quality: drop pixel ratio under sustained load, restore when headroom
+    if (avgDt > 26 && renderer.getPixelRatio() > 1) renderer.setPixelRatio(1);
+    else if (avgDt < 17 && renderer.getPixelRatio() < Math.min(2, window.devicePixelRatio||1)) renderer.setPixelRatio(Math.min(2, window.devicePixelRatio||1));
+
+    var t = (now - t0) / 1000;
+    nebulaUniforms.uTime.value = t;
+    nebulaUniforms.uLevel.value = window.__audioLevel || 0;
+    nebula.position.copy(camera.position);
+    stars.rotation.z = t * 0.004;
+    galaxies.forEach(function(g){ g.rotation.y += (g.userData.spin || 0.01) * 0.016; });
+    orbiters.forEach(function(m, i){
+      var o = m.userData.orbit;
+      m.position.set(Math.cos(t * o.s + o.p) * o.r, Math.sin(t * 0.7 + o.p) * 0.85, Math.sin(t * o.s + o.p) * o.r - 2);
+      m.rotation.x = t * 0.6 + i; m.rotation.y = t * 0.8 + i;
+    });
+    // meteors recycle
+    meteors.forEach(function(mm){
+      var u = mm.userData;
+      if (now > u.next && u.life <= 0){
+        mm.position.set(-14 + Math.random()*10, 4 + Math.random()*4, -16 - Math.random()*8);
+        mm.rotation.z = -0.5; u.vx = 6 + Math.random()*4; u.vy = -2.2; u.life = 1; mm.material.opacity = 0.9;
+      }
+      if (u.life > 0){
+        mm.position.x += u.vx * 0.016; mm.position.y += u.vy * 0.016;
+        u.life -= 0.012; mm.material.opacity = Math.max(0, u.life);
+        if (u.life <= 0){ u.next = now + 4000 + Math.random()*9000; mm.material.opacity = 0; }
+      }
+    });
+    // device tilt -> smoothed gravity direction + partial camera quaternion influence
+    var tilt = window.__tilt || {x:0, y:0, z:9.81};
+    tiltSmooth.x += (tilt.x - tiltSmooth.x) * 0.08;
+    tiltSmooth.y += (tilt.y - tiltSmooth.y) * 0.08;
+    tiltSmooth.z += ((tilt.z===undefined?9.81:tilt.z) - tiltSmooth.z) * 0.08;
+    var grav = new THREE.Vector3(tiltSmooth.x * 0.55, -9.81 + tiltSmooth.y * 0.35, tiltSmooth.z * 0.12);
+
+    var names = Object.keys(objects);
+    // integrate physics
+    names.forEach(function(n){
+      var m = objects[n]; var u = m.userData;
+      if (u.gravity || u.vel){
+        u.vel.addScaledVector(grav, (u.gravity || 0) * 0.016);
+        u.vel.multiplyScalar(0.995);
+        m.position.addScaledVector(u.vel, 0.016);
+        if (m.position.y < -3 + u.radius){ m.position.y = -3 + u.radius; u.vel.y *= -(u.restitution||0.55); u.vel.x *= 0.92; u.vel.z *= 0.92; }
+      }
+      // animation
+      if (u.character && u.rig){
+        var ph = t * 6 * (u.animSpeed||1) + (u.phase||0);
+        var amp = u.anim === 'walk' ? 0.75 : u.anim === 'wave' ? 0.25 : 0.06;
+        u.rig.armL.rotation.x = Math.sin(ph) * amp;
+        u.rig.armR.rotation.x = Math.sin(ph + Math.PI) * amp;
+        u.rig.legL.rotation.x = Math.sin(ph) * amp * 0.9;
+        u.rig.legR.rotation.x = Math.sin(ph + Math.PI) * amp * 0.9;
+        if (u.anim === 'wave') u.rig.armR.rotation.z = -2.2 + Math.sin(t * 8) * 0.35;
+        if (u.anim === 'walk'){ u.vel.x += Math.sin(ph) * 0.0004; }
+      } else if (u.anim === 'spin') m.rotation.y += 0.012 * (u.animSpeed||1);
+      else if (u.anim === 'float') m.position.y = u.baseY + Math.sin(t * 1.4 * (u.animSpeed||1) + (u.phase||0)) * 0.35;
+      else if (u.anim === 'bounce') m.position.y = u.baseY + Math.abs(Math.sin(t * 2 * (u.animSpeed||1) + (u.phase||0))) * 0.7;
+      else if (u.anim === 'morph'){ var s = 1 + Math.sin(t * 2.2 * (u.animSpeed||1) + (u.phase||0)) * 0.18; m.scale.set(s, 2 - s, s); }
+    });
+    // pairwise sphere collisions (bounded n)
+    for (var a = 0; a < names.length; a++){
+      for (var b = a + 1; b < names.length; b++){
+        var A = objects[names[a]], B = objects[names[b]];
+        var ra = (A.userData.radius||0.55), rb = (B.userData.radius||0.55);
+        var d = A.position.distanceTo(B.position);
+        var min = ra + rb;
+        if (d > 0.0001 && d < min){
+          var push = new THREE.Vector3().subVectors(B.position, A.position).normalize().multiplyScalar((min - d) / 2);
+          A.position.sub(push); B.position.add(push);
+          var va = A.userData.vel || new THREE.Vector3(), vb = B.userData.vel || new THREE.Vector3();
+          var tmp = va.clone(); va.copy(vb).multiplyScalar(B.userData.restitution||0.55); vb.copy(tmp).multiplyScalar(A.userData.restitution||0.55);
+        }
+      }
+    }
+    // particles
+    for (var pi = particles.length - 1; pi >= 0; pi--){
+      var P = particles[pi]; P.userData.life++;
+      var posAttr = P.geometry.attributes.position;
+      var arr = posAttr.array; var vels = P.userData.vel;
+      for (var vi = 0; vi < vels.length; vi++){
+        vels[vi].y -= 0.004;
+        arr[vi*3] += vels[vi].x * 0.016; arr[vi*3+1] += vels[vi].y * 0.016; arr[vi*3+2] += vels[vi].z * 0.016;
+      }
+      posAttr.needsUpdate = true;
+      if (P.userData.life > (P.userData.ttl || 260)){ scene.remove(P); particles.splice(pi, 1); }
+    }
+    // camera: anim tween or gentle drift + tilt/orientation partial influence
+    if (camAnim){
+      var k = Math.min(1, (now - camAnim.t0) / camAnim.dur);
+      var e = k * k * (3 - 2 * k);
+      camera.position.set(camAnim.fx + (camAnim.tx-camAnim.fx)*e, camAnim.fy + (camAnim.ty-camAnim.fy)*e, camAnim.fz + (camAnim.tz-camAnim.fz)*e);
+      if (k >= 1) camAnim = null;
+    } else {
+      var gx = tiltSmooth.x * 0.55 + Math.sin(t * 0.11) * 0.5;
+      var gy = 0.45 + tiltSmooth.y * 0.3 + Math.cos(t * 0.09) * 0.35;
+      camera.position.x += (gx - camera.position.x) * 0.04;
+      camera.position.y += (gy - camera.position.y) * 0.04;
+      camera.position.z += (7 - camera.position.z) * 0.04;
+    }
+    camera.lookAt(0, 0, -2);
+    if (hasOrient){
+      qTmp.copy(camQuatInit).slerp(camQuatTarget, 0.35);
+      camera.quaternion.multiply(qTmp);
+    }
+    renderer.render(scene, camera);
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  window.BONO_ORIENT = function(q){
+    try {
+      camQuatTarget.set(q[1], q[2], q[3], q[0]); // Android rotation vector -> (w,x,y,z) input
+      if (!hasOrient){ camQuatInit.copy(camQuatTarget).invert(); hasOrient = true; }
+    } catch(e) {}
   };
   window.BONO_WORLD_READY = true;
 })();
@@ -183,7 +538,8 @@ import * as THREE from './three.module.min.js';
   }
   function frame2d(now){
     frames++;
-    if (now - lastFpsT > 1000){ document.getElementById('fps').textContent = Math.round(frames * 1000 / (now - lastFpsT)) + ' fps'; frames = 0; lastFpsT = now; }
+    if (now - lastFpsT > 1000){ frames = 0; lastFpsT = now; }).textContent = document.getElementById('fps') ? Math.round(frames * 1000 / (now - lastFpsT)) + ' fps' : '';
+    if (false) document.getElementById('fps').textContent = Math.round(frames * 1000 / (now - lastFpsT)) + ' fps'; frames = 0; lastFpsT = now; }
     ctx.clearRect(0, 0, W, H);
     if (scene.type === 'shapes') drawShapes(now);
     drawGame();
@@ -200,9 +556,9 @@ import * as THREE from './three.module.min.js';
         game.items.forEach(function(it){
           if (!it.hit && Math.hypot(it.x * W - touches[id].x, it.y * H - touches[id].y) < it.r + 14){
             it.hit = true; game.found++;
-            document.getElementById('score').textContent = '⭐ ' + game.found + '/' + game.target;
+            (document.getElementById('score')||{style:{}}).textContent = '' + (window.__scoreText||'') = '⭐ ' + game.found + '/' + game.target;
             if (window.AndroidBridge) AndroidBridge.onGameEvent(JSON.stringify({type:'count', found: game.found, target: game.target}));
-            if (game.found >= game.target) setTimeout(function(){ game = null; document.getElementById('score').textContent = ''; }, 2500);
+            if (game.found >= game.target) setTimeout(function(){ game = null; (document.getElementById('score')||{style:{}}).textContent = '' + (window.__scoreText||'') = ''; }, 2500);
           }
         });
       }
@@ -211,10 +567,10 @@ import * as THREE from './three.module.min.js';
   function endT(e){ for (var i = 0; i < e.changedTouches.length; i++) delete touches[e.changedTouches[i].identifier]; }
   cv.addEventListener('touchend', endT); cv.addEventListener('touchcancel', endT);
 
-  window.BONO_STATE = function(s){ state = s; document.getElementById('state').textContent = s; };
+  window.BONO_STATE = function(s){ state = s; window.__bonoState = s; };
   window.BONO_LEVEL = function(v){ /* audio-reactive hooks feed 3D via tick */ };
-  window.BONO_TILT = function(x, y){ window.__tilt = {x: x, y: y}; };
-  window.BONO_CAPTION = function(t){ document.getElementById('caption').textContent = t || ''; };
+  window.BONO_TILT = function(x, y, z){ window.__tilt = {x: x, y: y, z: (z===undefined?9.81:z)}; };
+  window.BONO_CAPTION = function(t){ var c=document.getElementById('caption'); if(c){ c.textContent = t || ''; c.style.display = t ? 'block' : 'none'; } };
   window.BONO_SCENE = function(json){
     try {
       var s = JSON.parse(json);
@@ -225,7 +581,7 @@ import * as THREE from './three.module.min.js';
         var items = [];
         for (var i = 0; i < target; i++) items.push({x: slots[i % slots.length][0], y: slots[i % slots.length][1], r: 34, hit: false});
         game = {target: target, found: 0, items: items};
-        document.getElementById('score').textContent = '⭐ 0/' + target;
+        (document.getElementById('score')||{style:{}}).textContent = '' + (window.__scoreText||'') = '⭐ 0/' + target;
         return;
       }
       if (s.type === 'shapes'){ scene = {type:'shapes', items:(s.items||[]).slice(0,12), colors:s.colors}; game = null; return; }
