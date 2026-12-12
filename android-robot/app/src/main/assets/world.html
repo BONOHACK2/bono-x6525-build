@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<script src="three-live.min.js"></script>
 <title>BONO World</title>
 <style>
   html,body{margin:0;padding:0;background:#000;color:#dbeafe;font-family:sans-serif;overflow:hidden;height:100%}
@@ -19,7 +20,7 @@
 <body>
 <div id="world3d">
   <!-- Three-Live sandboxed procedural world. Default: starfield + orbiting shapes (no avatar). -->
-  <three-live id="tl" capabilities="scripts sensors" camera-controls="true">
+  <three-live id="tl" capabilities="all" camera-controls autoplay environment="studio" exposure="1.25" tone-mapping="aces" auto-rotate>
     <script type="text/three" id="tl-script">
 // BONO default world: procedural stars + orbiting primitives
 var starGeo = new THREE.BufferGeometry();
@@ -63,7 +64,6 @@ if (window.requestAnimationFrame) requestAnimationFrame(tick);
 <audio id="remoteAudio" autoplay></audio>
 <video id="localVideo" autoplay muted playsinline style="display:none"></video>
 
-<script src="three-live.min.js"></script>
 <script>
 (function(){
   // ============ 2D overlay (existing robot scenes: face/count/shapes) ============
@@ -179,8 +179,8 @@ if (window.requestAnimationFrame) requestAnimationFrame(tick);
     var old = document.getElementById('tl');
     var fresh = document.createElement('three-live');
     fresh.id = 'tl';
-    fresh.setAttribute('capabilities', 'scripts sensors');
-    fresh.setAttribute('camera-controls', 'true');
+    fresh.setAttribute('capabilities', 'all'); fresh.setAttribute('autoplay',''); fresh.setAttribute('environment','studio'); fresh.setAttribute('exposure','1.25'); fresh.setAttribute('tone-mapping','aces');
+    fresh.setAttribute('camera-controls', '');
     var sc = document.createElement('script');
     sc.type = 'text/three'; sc.textContent = code;
     fresh.appendChild(sc);
