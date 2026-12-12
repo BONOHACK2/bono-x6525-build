@@ -180,6 +180,7 @@ class MainActivity : ComponentActivity() {
         // Agent workspace + runtime (persistent files under filesDir/workspace).
         // Created before the provider so instructions/tools can use it.
         val workspace = Workspace(applicationContext, settings).also { it.ensure() }
+        val memoryDb = MemoryDb(applicationContext).also { it.importLegacyNotes(settings.memoryNotes()) }
         val agent = AgentCore(workspace, settings).also { it.init() }
         gemini = if (settings.provider == "gemini") {
             GeminiLive(
@@ -191,6 +192,7 @@ class MainActivity : ComponentActivity() {
             OpenAIRealtime(settings, getSystemService(AudioManager::class.java)).also {
                 it.workspace = workspace
                 it.agent = agent
+                it.memoryDb = memoryDb
             }
         }
         cameraExecutor = Executors.newSingleThreadExecutor()

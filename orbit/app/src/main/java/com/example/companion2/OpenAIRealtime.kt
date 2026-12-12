@@ -89,6 +89,7 @@ class OpenAIRealtime(
     @Volatile override var onWeather: ((String, JSONObject) -> String)? = null
     @Volatile var agent: AgentCore? = null
     @Volatile var workspace: Workspace? = null
+    @Volatile var memoryDb: MemoryDb? = null
 
     override fun tell(text: String): Boolean {
         val ws = socket ?: return false
@@ -654,9 +655,30 @@ class OpenAIRealtime(
                 val note = args.optString("note").trim()
                 if (note.isNotEmpty()) {
                     settings.addMemory(note)
+                    memoryDb?.add(args.optString("kind", "fact").ifBlank { "fact" }, note, "user")
                     workspace?.appendTodayMemory(note)
                 }
                 functionOutput(ws, callId, "ok", resume = false)
+            }
+            "memory_search" -> {
+                val hits = memoryDb?.search(args.optString("query"), 8).orEmpty()
+                functionOutput(ws, callId, if (hits.isEmpty()) "Nothing found in memory."
+                    else hits.joinToString("\n") { "[${it.id.take(6)} · ${it.kind}] ${it.text}" })
+            }
+            "memory_get" -> {
+                val m = memoryDb?.list("", 50)?.firstOrNull { it.id.startsWith(args.optString("id")) }
+                functionOutput(ws, callId, m?.let { "[${it.kind} · ${it.source} · ${java.time.Instant.ofEpochMilli(it.updatedAt)}] ${it.text}" } ?: "No such memory.")
+            }
+            "memory_list" -> {
+                val items = memoryDb?.list(args.optString("kind"), 20).orEmpty()
+                functionOutput(ws, callId, if (items.isEmpty()) "Memory is empty."
+                    else items.joinToString("\n") { "[${it.id.take(6)} · ${it.kind}] ${it.text.take(160)}" })
+            }
+            "memory_delete" -> {
+                val db = memoryDb
+                val target = db?.list("", 50)?.firstOrNull { it.id.startsWith(args.optString("id")) }
+                val ok = target != null && db.delete(target.id)
+                functionOutput(ws, callId, if (ok) "Deleted." else "No such memory.")
             }
             else -> {
                 onCommand?.invoke(name, args)
@@ -846,7 +868,11 @@ class OpenAIRealtime(
                         "then save it with set_user_name."
                 )
             }
-            if (notesAtStart.isNotEmpty()) {
+            val dbNotes = memoryDb?.recent(12).orEmpty()
+            if (dbNotes.isNotEmpty()) {
+                append("\n\nWhat you remember from earlier conversations (most relevant first; use memory_search for older/specific recall):")
+                dbNotes.forEachIndexed { i, m -> append("\n${i + 1}. [${m.kind}] ${m.text}") }
+            } else if (notesAtStart.isNotEmpty()) {
                 append("\n\nWhat you remember from earlier conversations (dated notes):")
                 notesAtStart.forEachIndexed { i, note -> append("\n${i + 1}. $note") }
             }
@@ -1020,6 +1046,10 @@ class OpenAIRealtime(
         f1("agent_task_start", "Start a background agent task for multi-step work (research, comparisons, long investigations). It keeps running while we talk; check with agent_task_status.", "objective", "string", "What to work on, in one sentence.")
         f1("agent_task_status", "Report the real state of agent tasks (running, done, failed) when the person asks what you're doing or for a task result.", "id", "string", "Task id prefix, or empty for the latest.")
         f1("agent_task_cancel", "Cancel a running agent task when asked.", "id", "string", "Task id, or empty for the latest running one.")
+        f1("memory_search", "Search long-term memory for facts/preferences relevant to what the person is asking. Use before answering questions about what you remember.", "query", "string", "Words to search for.")
+        f1("memory_get", "Get one memory by its short id (from memory_search/memory_list), with provenance.", "id", "string", "Memory id prefix.")
+        f1("memory_list", "List recent memories, optionally filtered by kind (fact, preference, episodic, task, procedural).", "kind", "string", "Kind filter, or empty for all.")
+        f1("memory_delete", "Delete one memory by id when the person asks you to forget something specific.", "id", "string", "Memory id prefix.")
         f1("memory_note", "Save a durable note about the owner (preference, fact, plan) to long-term memory. Short one line. Never save guesses.", "note", "string", "The note, e.g. 'Prefers Darija answers, mornings free after 9'.")
         cmd("go_to_sleep", "Go to sleep when the person asks you to or says goodnight (eyes closed, microphone off; you wake up by yourself when you see them come back). Say a short goodnight first.")
         cmd("privacy_mode", "Go into privacy mode, with the camera and microphone fully off until they double-tap you, when they ask for privacy or to stop watching and listening. Say a short, understanding goodbye first.")
