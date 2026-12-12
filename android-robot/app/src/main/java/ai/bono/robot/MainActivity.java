@@ -224,7 +224,7 @@ public class MainActivity extends Activity {
             append("isProfileOwnerApp(this)=" + dpm.isProfileOwnerApp(getPackageName()));
             append("deviceAdminFeature=" + getPackageManager().hasSystemFeature("android.software.device_admin"));
             append("managedDevice feature=" + getPackageManager()
-                    .hasSystemFeature(PackageManager.FEATURE_MANAGED_DEVICE));
+                    .hasSystemFeature("android.software.managed_device"));
         } catch (Exception e) {
             append("dpm error: " + e);
         }
