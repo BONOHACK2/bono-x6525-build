@@ -95,6 +95,7 @@ class OpenAIRealtime(
     @Volatile var contextManager: ContextManager? = null
     @Volatile var scheduler: Scheduler? = null
     @Volatile var workflows: WorkflowEngine? = null
+    @Volatile var skills: SkillRegistry? = null
 
     override fun tell(text: String): Boolean {
         val ws = socket ?: return false
@@ -711,6 +712,29 @@ class OpenAIRealtime(
                     if (socket == ws) functionOutput(ws, callId, result)
                 }
             }
+            "skills_list" -> functionOutput(ws, callId, skills?.describe() ?: "Skills registry isn't available.", resume = false)
+            "skills_search" -> functionOutput(ws, callId, skills?.search(args.optString("query")) ?: "Skills registry isn't available.", resume = false)
+            "skills_info" -> functionOutput(ws, callId, skills?.info(args.optString("name")) ?: "Skills registry isn't available.", resume = false)
+            "skills_read" -> functionOutput(ws, callId, skills?.readInstructions(args.optString("name")) ?: "Skills registry isn't available.", resume = false)
+            "skills_enable" -> functionOutput(ws, callId, skills?.setEnabled(args.optString("name"), true) ?: "Skills registry isn't available.", resume = false)
+            "skills_disable" -> functionOutput(ws, callId, skills?.setEnabled(args.optString("name"), false) ?: "Skills registry isn't available.", resume = false)
+            "skills_install" -> functionOutput(ws, callId, skills?.installFromProposal(args.optString("name")) ?: "Skills registry isn't available.")
+            "skills_remove" -> functionOutput(ws, callId, skills?.remove(args.optString("name")) ?: "Skills registry isn't available.", resume = false)
+            "skills_rollback" -> functionOutput(ws, callId, skills?.rollback(args.optString("name")) ?: "Skills registry isn't available.", resume = false)
+            "skills_execute", "skills_test", "skill_create" -> {
+                val reg = skills
+                if (reg == null) functionOutput(ws, callId, "Skills registry isn't available right now.")
+                else thread(name = "skill-exec") {
+                    val result = try {
+                        when (name) {
+                            "skills_test" -> reg.test(args.optString("name"))
+                            "skill_create" -> reg.generateProposal(args.optString("objective"))
+                            else -> reg.execute(args.optString("name"), args.optString("input"))
+                        }
+                    } catch (e: Exception) { "Skill run failed: ${e.message}" }
+                    if (socket == ws) functionOutput(ws, callId, result.take(3500))
+                }
+            }
             "workflow_create" -> {
                 val w = workflows
                 val result = if (w == null) "Workflow engine isn't available right now."
@@ -1198,6 +1222,20 @@ class OpenAIRealtime(
         f1("workflow_resume", "Resume a paused workflow run by id.", "id", "string", "Run id prefix.")
         f1("workflow_cancel", "Cancel a workflow run by id.", "id", "string", "Run id prefix.")
         f1("workflow_delete", "Delete a workflow definition by id.", "id", "string", "Workflow id prefix.")
+        cmd("skills_list", "List actually installed skills (and proposals) from the registry. Never invent capabilities.")
+        f1("skills_search", "Search installed skills by keyword.", "query", "string", "Keywords.")
+        f1("skills_info", "Show one skill's manifest: version, tools, permissions, enabled state, health issues.", "name", "string", "Skill name.")
+        f1("skills_read", "Read a skill's SKILL.md instructions.", "name", "string", "Skill name.")
+        f1("skills_enable", "Enable a skill.", "name", "string", "Skill name.")
+        f1("skills_disable", "Disable a skill so it is no longer selected or executed.", "name", "string", "Skill name.")
+        f1("skills_install", "Install an approved workshop proposal by name (owner approval = asking for this).", "name", "string", "Proposal name.")
+        f1("skills_remove", "Remove a skill (kept in trash for rollback).", "name", "string", "Skill name.")
+        f1("skills_rollback", "Roll a skill back to its previous trashed version.", "name", "string", "Skill name.")
+        tools.put(fn("skills_execute", "Execute a skill: runs its linked workflow or a Responses pass using its SKILL.md instructions, with optional input text.",
+            JSONObject().put("name", JSONObject().put("type", "string"))
+                .put("input", JSONObject().put("type", "string")), listOf("name")))
+        f1("skills_test", "Test-run a skill using its test prompt and report pass/fail.", "name", "string", "Skill name.")
+        f1("skill_create", "Workshop: generate a new declarative skill proposal for a capability you don't have. Lands as a disabled proposal needing approval via skills_install.", "objective", "string", "The capability to create, in one sentence.")
         cmd("context_status", "Report actual context usage (estimated tokens, budget, compactions) when asked.")
         cmd("context_compact", "Compact/summarize the conversation context when the person asks ('Compact your context', 'clear your memory of this chat'). Keeps a durable summary for future sessions.")
         f1("memory_search", "Search long-term memory for facts/preferences relevant to what the person is asking. Use before answering questions about what you remember.", "query", "string", "Words to search for.")
