@@ -492,6 +492,7 @@ public class AgentCore {
 
     private void upsertSkill(String name, int ver, String desc, String act, String tools, String instr, String status, String prev) {
         ContentValues v = new ContentValues();
+        v.put("name", name);
         v.put("version", ver); v.put("descr", desc); v.put("activation", act);
         v.put("tools", tools); v.put("instructions", instr); v.put("status", status); v.put("prev", prev);
         db.insertWithOnConflict("skills", null, v, SQLiteDatabase.CONFLICT_REPLACE);
