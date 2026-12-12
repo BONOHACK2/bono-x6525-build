@@ -1,0 +1,163 @@
+{
+ "project": "BONO Orbit Robustness Refactor (R0-R16)",
+ "generated": "2026-12-12",
+ "device_build": "bb1aa2a (installed)",
+ "repo_quarantined": "77369d9 (robustness batch, build failed, NOT installed, owner stopped builds)",
+ "regressions": [
+  {
+   "id": "REG-01",
+   "title": "Session ends after 30s of quiet (perceived cut + cold restart cost)",
+   "files": [
+    "OpenAIRealtime.kt sendSound",
+    "Settings.kt quietTimeout"
+   ],
+   "upstream": "quietTimeout default 30f exists upstream too (GeminiLive), but Gemini session resumption (handle) + cheaper setup mask it",
+   "modified": "device build: max(quietTimeout*1000) with default 30s stops session; OpenAI session rebuild includes full instructions+~60 tool schemas (slow cold start)",
+   "symptom": "cuts every time; next answer delayed by reconnect+reconfig",
+   "evidence": "code-read sendSound (device build bb1aa2a-derived path identical logic); owner report 22:32",
+   "status": "ROOT_CAUSE_CONFIRMED (code) — magnitude pending R0 traces",
+   "correction": "session intent flag + long idle floor + cheap resume (summary, not full re-injection); measure cold-start cost first",
+   "test": "VOICE-02 (20 turns), SESSION-02"
+  },
+  {
+   "id": "REG-02",
+   "title": "Excessive input tokens (233355 in vs 15077 out recorded)",
+   "files": [
+    "OpenAIRealtime.kt instructions()",
+    "toolDeclarations()",
+    "Settings counters"
+   ],
+   "upstream": "~25 tools, diary takeLast 20, no workspace files, no backend tools",
+   "modified": "~60 tool schemas + workspace AGENTS/SOUL + diary + moments + journal + memories injected per session; audio tokens dominate per-response input accounting",
+   "symptom": "high input tokens; slow first response per turn as context grows",
+   "evidence": "device counters In=233355 Out=15077 (2026-12-12); code count of tools/instruction sections",
+   "status": "INVESTIGATING (needs per-response usage breakdown: cached vs uncached, audio vs text — R15)",
+   "correction": "lean stable prefix, on-demand tools/skills, bounded history, provider usage field audit",
+   "test": "COST-01..05, VOICE-01 traces"
+  },
+  {
+   "id": "REG-03",
+   "title": "Echo/self-trigger risk during playback",
+   "files": [
+    "OpenAIRealtime.kt (session.updated)",
+    "Audio.kt Speaker.beginConversation (upstream)"
+   ],
+   "upstream": "GeminiLive calls speaker.beginConversation(call=allowInterrupt) at session claim (2 callsites)",
+   "modified": "device build DOES call it (added in upsample-fix commit 0b1c00b, present in installed builds) — verify AEC actually engaged on X6525 (VOICE-08)",
+   "symptom": "suspected VAD retrigger on own voice extending endpointing",
+   "evidence": "callsite count: OpenAIRealtime 1 (session.updated); Audio.kt identical to upstream (+0/-0 diff)",
+   "status": "INVESTIGATING",
+   "correction": "measure speech_started during playback in traces; tune allowInterrupt/VAD threshold with evidence",
+   "test": "VOICE-03/04/08"
+  },
+  {
+   "id": "REG-04",
+   "title": "Audio quality path: 16k->24k upsample + per-chunk allocations",
+   "files": [
+    "OpenAIRealtime.kt upsample16to24/sendAudio",
+    "Audio.kt (identical upstream)"
+   ],
+   "upstream": "Gemini consumes native 16k, zero conversion",
+   "modified": "per-50ms: upsample alloc + Base64 + JSONObject string (20/s). First version emitted 5n bytes (garbled, 0 tokens) — FIXED and device-verified 2026-12-12",
+   "symptom": "was: no replies (fixed). Now: possible GC/CPU jitter contribution only",
+   "evidence": "0-token episode then owner-verified replies; diff vs upstream Audio.kt = none",
+   "status": "ROOT_CAUSE_CONFIRMED (historical, fixed) — residual cost measured in R0 traces",
+   "correction": "keep branch-local conversion; consider native 24k capture probe (device support test) to delete conversion",
+   "test": "VOICE-01 traces (send timing), backend trace CPU"
+  },
+  {
+   "id": "REG-05",
+   "title": "Instruction drift: language/style forgotten, switches to English",
+   "files": [
+    "OpenAIRealtime.kt instructions()",
+    "GeminiLive.kt instructions()"
+   ],
+   "upstream": "single instructions() source (personality+rules), providers consume same text",
+   "modified": "OpenAI instructions() is a HAND-COPIED FORK of Gemini's (900+ lines duplication) + workspace/diary additions; user language requests mid-session are never persisted into any authoritative store the next session reads",
+   "symptom": "says speak Arabic → later English; context lost after reconnect",
+   "evidence": "owner report; code: two independent instructions() implementations; LANGUAGE_RULE exists but no preference store feeding it dynamically",
+   "status": "ROOT_CAUSE_CONFIRMED (architecture: duplicated prompt assembly + no preference layer)",
+   "correction": "R6 PromptManager single assembly (provider-independent), R7 generic preference mechanism (scope: session vs durable), NO set_language-style functions",
+   "test": "CONTEXT-01..07"
+  },
+  {
+   "id": "REG-06",
+   "title": "Context loss across sessions/interruptions",
+   "files": [
+    "OpenAIRealtime.kt transcript (in-memory)",
+    "ContextManager.kt",
+    "ConvoLog.kt"
+   ],
+   "upstream": "Gemini sessionResumption handles carry context server-side; diary written at stop",
+   "modified": "OpenAI: transcript StringBuilder is memory-only; new session gets notes/diary/compaction summary only; interrupted turns not persisted",
+   "symptom": "'continue what you were saying' fails; follow-ups lost",
+   "evidence": "code read: transcript cleared in writeDiary; ConvoLog file was [] mid-session (flush at end only)",
+   "status": "ROOT_CAUSE_CONFIRMED (design gap)",
+   "correction": "R8 ConversationStore (batched persistence of finalized turns+tool states), R9 ledger",
+   "test": "CONTEXT-08..10, SESSION-02/03"
+  },
+  {
+   "id": "REG-07",
+   "title": "Camera answers slow",
+   "files": [
+    "MainActivity.kt lookPhoto/capture",
+    "OpenAIRealtime.kt lookAndAnswer (1200ms tilt wait when neck)",
+    "showPhoto upload"
+   ],
+   "upstream": "same capture path, JPEG inline to Gemini",
+   "modified": "sharp 1600px JPEG base64 in JSON (device build); neck tilt sleep 1200ms before capture when looking down",
+   "symptom": "long pause before visual answers",
+   "evidence": "code read; owner report. No timing instrumentation exists yet (R0 gap)",
+   "status": "INVESTIGATING",
+   "correction": "R13: reuse latest frame, downscale by task, trace each stage; quarantined batch already had downscale (not installed)",
+   "test": "VISION-01..04 with traces"
+  },
+  {
+   "id": "REG-08",
+   "title": "Session instability / reconnect behaviour",
+   "files": [
+    "OpenAIRealtime.kt onGone/reconnect",
+    "GeminiLive.kt reconnect (upstream)"
+   ],
+   "upstream": "goAway → reconnect with resumeHandle; retries bounded",
+   "modified": "device build: 3 retries, linear backoff, active||warm gating (no user-intent flag) — can drop a wanted session or resurrect an unwanted one",
+   "symptom": "unstable/disconnected feeling",
+   "evidence": "code read; owner report",
+   "status": "ROOT_CAUSE_CONFIRMED (state model too implicit) — R5 redesign",
+   "correction": "explicit connection/interaction state machines + generation ids + intent flag",
+   "test": "SESSION-01..04"
+  },
+  {
+   "id": "REG-09",
+   "title": "Background subsystems share process/CPU with realtime (PSS 250-300MB active)",
+   "files": [
+    "MainActivity init graph",
+    "Scheduler thread",
+    "AgentCore/WorkflowEngine pools",
+    "ContextManager auto-compact on response.done"
+   ],
+   "upstream": "no agent backend; mic+speaker+face only",
+   "modified": "scheduler 20s tick, agent pools, memory db, workspace IO all coexist; auto-compact runs Responses-free extractive work on usage events (cheap) but pools contend on 4GB/Unisoc",
+   "symptom": "suspected jitter/latency contribution; PSS growth 153MB→~300MB",
+   "evidence": "PSS measurements across builds (153MB welcome baseline → 247-302MB active)",
+   "status": "INVESTIGATING (needs config D comparison in R1)",
+   "correction": "R1 config D measurement; lazy subsystems; bounded pools (R16)",
+   "test": "VOICE-01 under configs A/B/C/D"
+  },
+  {
+   "id": "REG-10",
+   "title": "God-object MainActivity + duplicated prompt/tool logic",
+   "files": [
+    "MainActivity.kt (1703)",
+    "OpenAIRealtime.kt vs GeminiLive.kt instructions/tools/dispatch duplication"
+   ],
+   "upstream": "MainActivity already large upstream (1662) — extraction must be incremental, not rewrite",
+   "modified": "backend added ~2500 lines routed through MainActivity wiring + a second full provider implementation duplicating tools/dispatch semantics",
+   "symptom": "changes ripple; provider parity drift; instruction drift (REG-05)",
+   "evidence": "line counts; diff GeminiLive current vs upstream = +35/-35 (interface only) while OpenAIRealtime re-implements same tools",
+   "status": "ROOT_CAUSE_CONFIRMED (structural)",
+   "correction": "R2/R3/R12: ToolRegistry/Dispatcher single definitions; PromptManager single assembly; extract CameraPipeline/ToolHandlers incrementally",
+   "test": "REGRESSION-01..06 per extraction"
+  }
+ ]
+}

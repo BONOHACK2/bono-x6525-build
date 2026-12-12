@@ -64,6 +64,8 @@ class OpenAIRealtime(
     @Volatile private var currentItemId = ""
     @Volatile private var playedSamples = 0L
     @Volatile private var wantsSession = false
+    @Volatile private var turnSeq = 0L
+    @Volatile private var firstAudioSeen = false
     @Volatile private var sessionTokens = 0L
     @Volatile private var compactRunning = false
     private val partialUser = StringBuilder()
@@ -181,6 +183,8 @@ class OpenAIRealtime(
 
     private fun connect() {
         if (socket != null) return
+        LatencyTracker.mark("connect")
+        LatencyTracker.event("sess", "connect_start", "instructionsChars=${try { instructions().length } catch (e: Exception) { -1 }} tools=${try { toolDeclarations().length() } catch (e: Exception) { -1 }}")
         connectStartedAt = System.currentTimeMillis()
         notesAtStart = settings.memoryNotes()
         val safety = try {
@@ -215,6 +219,7 @@ class OpenAIRealtime(
     }
 
     private fun onGone(ws: WebSocket, transient: Boolean, t: Throwable? = null) {
+        EventLogger.warn("openai", "connection_gone", sessionId, mapOf("transient" to transient.toString(), "error" to (t?.message?.take(120) ?: "-"), "wants" to wantsSession.toString(), "retries" to retries.toString()))
         if (ws != socket) return
         socket = null
         ready = false
@@ -376,8 +381,10 @@ class OpenAIRealtime(
         when (msg.optString("type")) {
             "session.created" -> {
                 sessionId = msg.optJSONObject("session")?.optString("id").orEmpty()
+                LatencyTracker.event(sessionId, "session.created")
             }
             "session.updated" -> {
+                LatencyTracker.event(sessionId, "session.updated")
                 if (!ready) {
                     speaker.beginConversation(call = settings.allowInterrupt)
                     ready = true
@@ -391,10 +398,17 @@ class OpenAIRealtime(
                 }
             }
             "input_audio_buffer.speech_started" -> {
+                turnSeq++
+                firstAudioSeen = false
+                LatencyTracker.beginTurn("t$turnSeq")
+                LatencyTracker.event("t$turnSeq", "speech_started")
                 lastActivity = System.currentTimeMillis()
                 if (speaker.busy()) interruptPlayback(ws)
             }
-            "input_audio_buffer.speech_stopped" -> lastActivity = System.currentTimeMillis()
+            "input_audio_buffer.speech_stopped" -> {
+                LatencyTracker.event("t$turnSeq", "speech_stopped")
+                lastActivity = System.currentTimeMillis()
+            }
             "conversation.item.input_audio_transcription.delta" -> {
                 partialUser.append(msg.optString("delta"))
             }
@@ -408,7 +422,11 @@ class OpenAIRealtime(
                     if (!speaker.busy()) waitingForReply = true
                 }
             }
-            "response.created" -> responseActive = true
+            "response.created" -> {
+                responseActive = true
+                LatencyTracker.mark("resp:t$turnSeq")
+                LatencyTracker.event("t$turnSeq", "response_created")
+            }
             "response.output_item.added" -> {
                 val item = msg.optJSONObject("item")
                 if (item?.optString("type") == "message" && item.optString("role") == "assistant") {
@@ -419,6 +437,10 @@ class OpenAIRealtime(
             "response.output_audio.delta" -> {
                 val delta = msg.optString("delta")
                 if (delta.isNotBlank()) {
+                    if (!firstAudioSeen) {
+                        firstAudioSeen = true
+                        LatencyTracker.event("t$turnSeq", "first_audio_delta", "sinceRespMs=${LatencyTracker.elapsedSince("resp:t$turnSeq")}")
+                    }
                     val bytes = Base64.decode(delta, Base64.DEFAULT)
                     playedSamples += bytes.size / 2
                     speaker.play(bytes)
@@ -440,13 +462,16 @@ class OpenAIRealtime(
                 }
             }
             "response.function_call_arguments.done" -> {
+                LatencyTracker.event("t$turnSeq", "tool_call", "name=${msg.optString("name")}")
                 val name = msg.optString("name")
                 val callId = msg.optString("call_id")
                 val args = try { JSONObject(msg.optString("arguments", "{}")) } catch (e: Exception) { JSONObject() }
                 ConvoLog.tool(name, args.toString())
+                EventLogger.info("openai", "tool_call", "t$turnSeq", mapOf("tool" to name))
                 dispatchCall(ws, name, callId, args)
             }
             "response.done" -> {
+                LatencyTracker.event("t$turnSeq", "response_done")
                 responseActive = false
                 val usage = msg.optJSONObject("response")?.optJSONObject("usage")
                 if (usage != null) {
@@ -470,6 +495,7 @@ class OpenAIRealtime(
             }
             "error" -> {
                 val err = msg.optJSONObject("error")
+                EventLogger.error("openai", "provider_error", sessionId, mapOf("type" to msg.optString("type"), "message" to (err?.optString("message")?.take(160) ?: "?")))
                 Log.e("Orbit", "OpenAI error: $err")
                 status = "OpenAI: ${err?.optString("message")?.take(120) ?: "error"}"
             }
@@ -599,6 +625,7 @@ class OpenAIRealtime(
     }
 
     private fun functionOutput(ws: WebSocket, callId: String, output: String, resume: Boolean = true) {
+        LatencyTracker.event("t$turnSeq", "tool_output_sent", "chars=${output.length}")
         val item = JSONObject().put("type", "function_call_output").put("call_id", callId).put("output", output)
         ws.send(JSONObject().put("type", "conversation.item.create").put("item", item).toString())
         if (resume) ws.send(JSONObject().put("type", "response.create").toString())

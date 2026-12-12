@@ -77,6 +77,7 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
     private fun taskFile(id: String): File = File(tasksDir(), "$id.json")
 
     private fun emit(o: JSONObject) {
+        EventLogger.info("agent", "task_${o.optString("state").lowercase()}", o.optString("id"), mapOf("progress" to o.optInt("progress").toString()))
         try { onTaskEvent?.invoke(o) } catch (e: Exception) { }
         synchronized(listeners) { listeners.forEach { try { it(o) } catch (e: Exception) { } } }
     }

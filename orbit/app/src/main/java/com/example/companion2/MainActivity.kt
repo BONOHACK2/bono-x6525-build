@@ -180,6 +180,11 @@ class MainActivity : ComponentActivity() {
         // Agent workspace + runtime (persistent files under filesDir/workspace).
         // Created before the provider so instructions/tools can use it.
         val workspace = Workspace(applicationContext, settings).also { it.ensure() }
+        LatencyTracker.enabled = settings.diagOn
+        LatencyTracker.workspaceDir = workspace.dir
+        EventLogger.enabled = settings.diagOn
+        EventLogger.workspaceDir = workspace.dir
+        EventLogger.info("app", "start", fields = mapOf("provider" to settings.provider, "model" to settings.openaiModel))
         val memoryDb = MemoryDb(applicationContext).also { it.importLegacyNotes(settings.memoryNotes()) }
         val contextMgr = ContextManager(workspace, settings)
         val scheduler = Scheduler(workspace, settings)
