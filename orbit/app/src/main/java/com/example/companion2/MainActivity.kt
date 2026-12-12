@@ -185,6 +185,8 @@ class MainActivity : ComponentActivity() {
         val scheduler = Scheduler(workspace, settings)
         val workflows = WorkflowEngine(workspace, settings, memoryDb).also { it.init() }
         val skillRegistry = SkillRegistry(workspace, settings, workflows)
+        val learning = LearningManager(workspace, settings, memoryDb)
+        agent.learning = learning
         scheduler.workflows = workflows
         val agent = AgentCore(workspace, settings).also { it.init() }
         gemini = if (settings.provider == "gemini") {
@@ -202,6 +204,8 @@ class MainActivity : ComponentActivity() {
                 it.scheduler = scheduler
                 it.workflows = workflows
                 it.skills = skillRegistry
+                it.learning = learning
+                it.appContext = applicationContext
             }
         }
         scheduler.start(agent) { text -> gemini.tell("(A scheduled thing is due: )") }

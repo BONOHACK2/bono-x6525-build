@@ -50,6 +50,7 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
     private val listeners = mutableListOf<(JSONObject) -> Unit>()
 
     @Volatile var onTaskEvent: ((JSONObject) -> Unit)? = null
+    @Volatile var learning: LearningManager? = null
 
     fun init() {
         workspace.ensure()
@@ -87,6 +88,15 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
         val art = File(File(workspace.dir, "artifacts"), "$id.md")
         val body = try { if (art.exists()) art.readText() else t.optString("result") } catch (e: Exception) { t.optString("result") }
         return "Task $id [${t.optString("state")}]: ${t.optString("objective")}\n\n${body.take(3500)}"
+    }
+
+    // Resume the oldest PENDING task if nothing is running (autonomy level 2).
+    fun resumePending(): Boolean {
+        val tasks = list(20)
+        if (tasks.any { it.optString("state") == "RUNNING" }) return false
+        val next = tasks.firstOrNull { it.optString("state") == "PENDING" } ?: return false
+        submitStored(next)
+        return true
     }
 
     fun start(objective: String): JSONObject {
@@ -166,6 +176,11 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
     // contract stays the same.
     private fun runTask(id: String, flag: AtomicBoolean) {
         val o = load(id) ?: return
+        if (settings.emergencyStop) {
+            o.put("error", "Emergency stop is active")
+            setState(o, "FAILED", note = "emergency stop")
+            return
+        }
         val key = settings.openaiKey.trim()
         if (key.isBlank()) {
             setState(o, "FAILED", note = "no OpenAI key")
@@ -209,6 +224,7 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
             o.put("sources", org.json.JSONArray(reply.sources.distinct()))
             o.put("result", text.take(2000))
             setState(o, "DONE", 100)
+            try { learning?.recordFromTask(JSONObject(o.toString())) } catch (e: Exception) { }
         } catch (e: Exception) {
             Log.e("Orbit", "agent task failed", e)
             o.put("error", e.message ?: "failed")

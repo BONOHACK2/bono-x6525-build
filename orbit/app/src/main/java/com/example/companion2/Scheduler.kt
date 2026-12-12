@@ -160,6 +160,7 @@ class Scheduler(private val workspace: Workspace, private val settings: Settings
             o.optJSONArray("history")?.put(JSONObject().put("at", now.toString()))
             changed = true
             val action = o.optString("action")
+            if (settings.emergencyStop) continue
             try {
                 when {
                     action.startsWith("workflow:") -> workflows?.startRun(action.removePrefix("workflow:").trim())
@@ -172,6 +173,10 @@ class Scheduler(private val workspace: Workspace, private val settings: Settings
         }
         if (changed) save(jobs)
         heartbeatTick()
+        // Autonomy level >=2: keep approved pending work moving (no idle AI calls).
+        if (!settings.emergencyStop && settings.autonomyLevel >= 2f) {
+            try { agent?.resumePending() } catch (e: Exception) { }
+        }
     }
 
     private var lastHeartbeatMs = 0L

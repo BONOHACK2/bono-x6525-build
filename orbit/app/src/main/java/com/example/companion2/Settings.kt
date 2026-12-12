@@ -132,6 +132,8 @@ class Settings(context: Context) {
     var cronZone by text("cronZone", "Africa/Casablanca")     // schedule timezone
     var heartbeatOn by switch("heartbeatOn", false)           // periodic cheap checks
     var heartbeatMinutes by number("heartbeatMinutes", 30f)   // heartbeat interval
+    var autonomyLevel by number("autonomyLevel", 1f)          // 0=off, 1=scheduled only, 2=+resume pending
+    var emergencyStop by switch("emergencyStop", false)       // blocks new agent/scheduler starts
     var voice by text("voice", "Puck")
     var personality by text("personality", DEFAULT_PERSONALITY)
     var companionName by text("companionName", "Orbit")  // what it's called

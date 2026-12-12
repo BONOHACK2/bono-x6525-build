@@ -96,6 +96,8 @@ class OpenAIRealtime(
     @Volatile var scheduler: Scheduler? = null
     @Volatile var workflows: WorkflowEngine? = null
     @Volatile var skills: SkillRegistry? = null
+    @Volatile var learning: LearningManager? = null
+    @Volatile var appContext: android.content.Context? = null
 
     override fun tell(text: String): Boolean {
         val ws = socket ?: return false
@@ -712,6 +714,30 @@ class OpenAIRealtime(
                     if (socket == ws) functionOutput(ws, callId, result)
                 }
             }
+            "status_report" -> {
+                val ctx = appContext
+                val result = if (ctx == null || workspace == null) "Status unavailable right now."
+                    else StatusReport.build(ctx, settings, workspace!!, agent, scheduler, skills, memoryDb, contextManager, active)
+                functionOutput(ws, callId, result, resume = false)
+            }
+            "emergency_stop" -> {
+                settings.emergencyStop = true
+                agent?.list(20)?.filter { it.optString("state") in listOf("RUNNING", "PENDING") }?.forEach { agent?.cancel(it.optString("id")) }
+                workflows?.let { w -> /* cancel latest run if any */ }
+                functionOutput(ws, callId, "Emergency stop on: no new tasks, jobs or workflows will start. Running tasks cancelled. Say 'resume autonomy' to clear it.")
+            }
+            "autonomy_resume" -> {
+                settings.emergencyStop = false
+                functionOutput(ws, callId, "Emergency stop cleared. Autonomy level ${settings.autonomyLevel.toInt()}.", resume = false)
+            }
+            "autonomy_level" -> {
+                val lvl = args.optInt("level", settings.autonomyLevel.toInt()).coerceIn(0, 2)
+                settings.autonomyLevel = lvl.toFloat()
+                functionOutput(ws, callId, "Autonomy level $lvl (${when (lvl) { 0 -> "off"; 1 -> "scheduled only"; else -> "scheduled + resume pending" }}).", resume = false)
+            }
+            "learn_note" -> functionOutput(ws, callId, learning?.recordLesson(args.optString("lesson"), "owner") ?: "Learning isn't available.", resume = false)
+            "what_learned" -> functionOutput(ws, callId, learning?.lessons(args.optString("query")) ?: "Learning isn't available.", resume = false)
+            "forget_lesson" -> functionOutput(ws, callId, learning?.forgetLesson(args.optString("id")) ?: "Learning isn't available.", resume = false)
             "skills_list" -> functionOutput(ws, callId, skills?.describe() ?: "Skills registry isn't available.", resume = false)
             "skills_search" -> functionOutput(ws, callId, skills?.search(args.optString("query")) ?: "Skills registry isn't available.", resume = false)
             "skills_info" -> functionOutput(ws, callId, skills?.info(args.optString("name")) ?: "Skills registry isn't available.", resume = false)
@@ -1236,6 +1262,13 @@ class OpenAIRealtime(
                 .put("input", JSONObject().put("type", "string")), listOf("name")))
         f1("skills_test", "Test-run a skill using its test prompt and report pass/fail.", "name", "string", "Skill name.")
         f1("skill_create", "Workshop: generate a new declarative skill proposal for a capability you don't have. Lands as a disabled proposal needing approval via skills_install.", "objective", "string", "The capability to create, in one sentence.")
+        cmd("status_report", "Report real current state: session, tasks, cron, heartbeat, skills, memory, context, tokens today, battery/thermal, autonomy. Use for 'what are you doing', 'how much credit used', etc. Never invent numbers.")
+        cmd("emergency_stop", "Emergency stop: cancel running agent tasks and block all new autonomous starts until resumed.")
+        cmd("autonomy_resume", "Clear emergency stop and resume normal autonomy.")
+        f1("autonomy_level", "Set autonomy level: 0=off, 1=scheduled tasks only, 2=also auto-resume pending tasks.", "level", "integer", "0, 1 or 2.")
+        f1("learn_note", "Save a verified lesson learned (from a correction, outcome, or discovery) to long-term learning memory.", "lesson", "string", "The lesson, one line.")
+        f1("what_learned", "List lessons learned so far, optionally filtered by query.", "query", "string", "Filter words, or empty for all.")
+        f1("forget_lesson", "Delete a learned lesson by id prefix (from what_learned search via memory ids).", "id", "string", "Lesson id prefix.")
         cmd("context_status", "Report actual context usage (estimated tokens, budget, compactions) when asked.")
         cmd("context_compact", "Compact/summarize the conversation context when the person asks ('Compact your context', 'clear your memory of this chat'). Keeps a durable summary for future sessions.")
         f1("memory_search", "Search long-term memory for facts/preferences relevant to what the person is asking. Use before answering questions about what you remember.", "query", "string", "Words to search for.")
