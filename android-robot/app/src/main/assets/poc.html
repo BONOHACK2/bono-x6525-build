@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>BONO Graphics POC</title>
+<style>
+  html,body{margin:0;padding:0;background:#101418;color:#cfe3ff;font-family:sans-serif;overflow:hidden}
+  #c{position:absolute;inset:0}
+  #hud{position:absolute;top:8px;left:10px;font-size:15px;line-height:1.5;text-shadow:0 1px 2px #000;pointer-events:none}
+  #hud b{color:#7dd3fc}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">BONO Graphics POC<br><span id="fps">FPS: …</span><br><span id="gl">WebGL: …</span><br><span id="tch">Touch: point the screen (multi-touch)</span></div>
+<script>
+(function(){
+  var cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  function fit(){ cv.width = innerWidth; cv.height = innerHeight; }
+  fit(); addEventListener('resize', fit);
+  // WebGL probe
+  var gl = null;
+  try {
+    var t = document.createElement('canvas');
+    gl = t.getContext('webgl2') || t.getContext('webgl');
+  } catch(e) {}
+  document.getElementById('gl').innerHTML = gl ? '<b>WebGL:</b> ' +
+    (gl.getParameter(gl.RENDERER) || 'available') : '<b>WebGL:</b> NOT available';
+  // Particles (audio-reactive-ready: level drives speed multiplier)
+  var N = 140, parts = [];
+  for (var i=0;i<N;i++) parts.push({x:Math.random()*cv.width, y:Math.random()*cv.height,
+    vx:(Math.random()-0.5)*2.2, vy:(Math.random()-0.5)*2.2, r:1+Math.random()*3, h:Math.random()*360});
+  var audioLevel = 0; // native side may set window.BONO_AUDIO_LEVEL 0..1 via evaluateJavascript
+  var frames = 0, last = performance.now(), fpsEl = document.getElementById('fps');
+  var touches = {}; var maxPointers = 0;
+  cv.addEventListener('touchstart', function(e){ e.preventDefault();
+    for (var i=0;i<e.changedTouches.length;i++){ var t=e.changedTouches[i]; touches[t.identifier]={x:t.clientX,y:t.clientY}; }
+    maxPointers = Math.max(maxPointers, Object.keys(touches).length);
+    document.getElementById('tch').innerHTML = '<b>Touch:</b> pointers=' + Object.keys(touches).length + ' max=' + maxPointers;
+  }, {passive:false});
+  cv.addEventListener('touchmove', function(e){ e.preventDefault();
+    for (var i=0;i<e.changedTouches.length;i++){ var t=e.changedTouches[i]; touches[t.identifier]={x:t.clientX,y:t.clientY}; }
+  }, {passive:false});
+  function end(e){ for (var i=0;i<e.changedTouches.length;i++) delete touches[e.changedTouches[i].identifier]; }
+  cv.addEventListener('touchend', end); cv.addEventListener('touchcancel', end);
+  function frame(now){
+    var dt = Math.min(50, now - last); last = now; frames++;
+    if (frames % 30 === 0) fpsEl.innerHTML = '<b>FPS:</b> ' + Math.round(1000/Math.max(1,dt)) + ' (level ' + audioLevel.toFixed(2) + ')';
+    ctx.fillStyle = 'rgba(16,20,24,0.28)'; ctx.fillRect(0,0,cv.width,cv.height);
+    var boost = 1 + (window.BONO_AUDIO_LEVEL||0)*3;
+    for (var i=0;i<parts.length;i++){ var p=parts[i];
+      p.x += p.vx*boost; p.y += p.vy*boost;
+      if (p.x<0||p.x>cv.width) p.vx*=-1; if (p.y<0||p.y>cv.height) p.vy*=-1;
+      ctx.beginPath(); ctx.fillStyle = 'hsl('+((p.h + now/40)%360)+',85%,65%)';
+      ctx.arc(p.x,p.y,p.r,0,6.2832); ctx.fill();
+    }
+    for (var id in touches){ var t=touches[id];
+      ctx.beginPath(); ctx.strokeStyle='#7dd3fc'; ctx.lineWidth=3;
+      ctx.arc(t.x,t.y,26,0,6.2832); ctx.stroke(); }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.BONO_POC_READY = true;
+})();
+</script>
+</body>
+</html>
