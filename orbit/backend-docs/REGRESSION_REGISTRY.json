@@ -186,6 +186,49 @@
    "status": "ROOT_CAUSE_CONFIRMED — fix IMPLEMENTED in code (responseActive=false on function_call_arguments.done), NOT built yet",
    "correction": "track response lifecycle precisely; cancel only when a response is actually active",
    "test": "VOICE-03/04: zero provider_error events during interruptions"
+  },
+  {
+   "id": "REG-13",
+   "title": "Local transcript empty: wrong GA transcription config key removed instead of corrected",
+   "files": [
+    "OpenAIRealtime.kt sessionConfig/handle"
+   ],
+   "upstream": "GeminiLive always requests input+output transcription; diary/context built from them",
+   "modified": "First OpenAI build used unknown param input_audio_transcription (rejected live); fix REMOVED transcription entirely instead of using correct GA key audio.input.transcription{model} (verified in official realtime-transcription guide 2026-12-12)",
+   "symptom": "conversation_log.json stayed []; workspace/sessions/ empty; next-session continuity tail empty; owner: 'no session history, forgets everything'",
+   "evidence": "Device logs after guided session: convo log [], sessions dir empty; tokens flowing but zero transcript deltas captured",
+   "status": "ROOT_CAUSE_CONFIRMED — fix IMPLEMENTED in code (audio.input.transcription + settings.transcribeModel), pending build+retest",
+   "correction": "correct GA key + model setting; transcript deltas feed ConvoLog, saveRawTranscript, compaction",
+   "test": "VOICE session: convo log non-empty; end+restart session → model references prior topic"
+  },
+  {
+   "id": "REG-14",
+   "title": "Camera look completes but answer is not spoken",
+   "files": [
+    "OpenAIRealtime.kt lookAndAnswer/functionOutput"
+   ],
+   "upstream": "Gemini look answers by itself (async toolResponse) and model continues speaking",
+   "modified": "OpenAI: photo + result text delivered (measured 459ms), response.create sent, but model emitted only an express call then done — zero audio deltas after look result in the one measured look turn",
+   "symptom": "owner: 'cannot see me through camera' (capture works; narration missing)",
+   "evidence": "latency log t14: look tool_call 2968ms → tool_output_sent 3427ms → response_created 3926 → express 4594 → done 4600, no first_audio_delta",
+   "status": "ROOT_CAUSE_CONFIRMED — fix IMPLEMENTED in code (per-response instructions on look resume), pending build+retest",
+   "correction": "response.create with instructions: describe what you see in the photo just received; never guess",
+   "test": "VISION-01/02: spoken identification + follow-up"
+  },
+  {
+   "id": "REG-15",
+   "title": "Model ends sessions itself via go_to_sleep tool (2x in guided session)",
+   "files": [
+    "OpenAIRealtime.kt dispatch (go_to_sleep → onCommand)",
+    "MainActivity voiceCommand"
+   ],
+   "upstream": "same tool exists upstream; Gemini model behaviour differs",
+   "modified": "gpt-realtime-2.1 called go_to_sleep twice mid-session (events seq6/16); each ends provider session → server-side context reset; next session relies on our (empty, REG-13) continuity",
+   "symptom": "context/instruction loss perceived as forgetting",
+   "evidence": "events log: tool_call go_to_sleep t12/t20 both followed by connection_gone wants=false",
+   "status": "INVESTIGATING — mitigation candidates: stricter instructions (already QUIET_RULES), treat go_to_sleep as eyes-sleep without ending provider session (keep session, mute mic locally), measure first",
+   "correction": "TBD by trace evidence in next session (does owner say goodbye before? if not, add gate: only sleep on explicit goodbye words detected in transcript)",
+   "test": "VOICE-02: zero unintended session ends in 20 turns"
   }
  ]
 }

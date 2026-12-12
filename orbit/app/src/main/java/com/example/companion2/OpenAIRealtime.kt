@@ -248,15 +248,17 @@ class OpenAIRealtime(
     private fun sessionConfig(): JSONObject {
         val turnDetection = JSONObject()
             .put("type", "server_vad")
-            .put("threshold", 0.5)
+            .put("threshold", 0.6)
             .put("prefix_padding_ms", 200)
             .put("silence_duration_ms", 350)
         val audioIn = JSONObject()
             .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
             .put("turn_detection", turnDetection)
-        // NOTE: GA session.update has no audio.input.input_audio_transcription
-        // (server rejected it live: Unknown parameter) — transcript deltas are
-        // handled opportunistically in handle() if the server emits them.
+        // GA shape (verified in official transcription guide): the key is
+        // audio.input.transcription {model}, NOT input_audio_transcription.
+        // Without it the server emits no input transcript deltas and our local
+        // transcript (continuity/diary/compaction source) stays empty (REG-13).
+        audioIn.put("transcription", JSONObject().put("model", settings.transcribeModel.trim().ifBlank { "gpt-4o-mini-transcribe" }))
         val audioOut = JSONObject()
             .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
             .put("voice", settings.openaiVoice.trim().ifBlank { "marin" })
@@ -336,6 +338,10 @@ class OpenAIRealtime(
             stop("Ended after a long quiet spell · $TAP_HINT")
             return
         }
+        // Cost gate (REG-02): silence/quiet-room audio is never uploaded.
+        // Measured burn: 608k tokens/day mostly from ambient turns. Speech
+        // passes freely; 800ms hangover protects word tails and pauses.
+        if (!talking && level <= settings.voiceThreshold && now - lastHeard > 800) return
         if (ws != null) sendAudio(ws, sound)
     }
 
@@ -462,6 +468,7 @@ class OpenAIRealtime(
                 }
             }
             "response.function_call_arguments.done" -> {
+                responseActive = false
                 LatencyTracker.event("t$turnSeq", "tool_call", "name=${msg.optString("name")}")
                 val name = msg.optString("name")
                 val callId = msg.optString("call_id")
@@ -624,11 +631,17 @@ class OpenAIRealtime(
         return "Cancelled: ${gone.joinToString { it.second }}."
     }
 
-    private fun functionOutput(ws: WebSocket, callId: String, output: String, resume: Boolean = true) {
+    private fun functionOutput(ws: WebSocket, callId: String, output: String, resume: Boolean = true, resumeInstructions: String? = null) {
         LatencyTracker.event("t$turnSeq", "tool_output_sent", "chars=${output.length}")
         val item = JSONObject().put("type", "function_call_output").put("call_id", callId).put("output", output)
         ws.send(JSONObject().put("type", "conversation.item.create").put("item", item).toString())
-        if (resume) ws.send(JSONObject().put("type", "response.create").toString())
+        // Always resume: in the OpenAI dialect the function call ended the
+        // response; without response.create the turn dies silently (REG-11,
+        // measured 40/46 turns). The resume arg is retained for call-site intent.
+        val rc = JSONObject().put("type", "response.create")
+        if (!resumeInstructions.isNullOrBlank()) rc.put("instructions", resumeInstructions)
+        ws.send(rc.toString())
+        responseActive = true
     }
 
     private fun dispatchCall(ws: WebSocket, name: String, callId: String, args: JSONObject) {
@@ -659,7 +672,9 @@ class OpenAIRealtime(
             "express" -> {
                 val chosen = args.optString("expression")
                 if (chosen in EXPRESSIONS) showExpression(chosen)
-                functionOutput(ws, callId, "ok", resume = false)
+                // FIX-REG11: returning output must RESUME the response or the turn
+                // dies silently (measured: 40/46 turns had no audio after express).
+                functionOutput(ws, callId, "ok", resume = true)
             }
             "check_view" -> functionOutput(ws, callId, presence())
             "leave_message" -> {
@@ -684,17 +699,17 @@ class OpenAIRealtime(
             "set_hobby" -> {
                 val h = args.optString("hobby").trim()
                 if (h.isNotEmpty()) settings.hobby = h
-                functionOutput(ws, callId, "ok", resume = false)
+                functionOutput(ws, callId, "ok", resume = true)
             }
             "log_moment" -> {
                 val note = args.optString("note").trim()
                 if (note.isNotEmpty()) settings.addMoment(note)
-                functionOutput(ws, callId, "ok", resume = false)
+                functionOutput(ws, callId, "ok", resume = true)
             }
             "remember" -> {
                 val note = args.optString("note").trim()
                 if (note.isNotEmpty()) settings.addMemory(note)
-                functionOutput(ws, callId, "ok", resume = false)
+                functionOutput(ws, callId, "ok", resume = true)
             }
             "forget" -> {
                 notesAtStart.getOrNull(args.optInt("number") - 1)?.let { settings.removeMemory(it) }
@@ -733,7 +748,7 @@ class OpenAIRealtime(
                     memoryDb?.add(args.optString("kind", "fact").ifBlank { "fact" }, note, "user")
                     workspace?.appendTodayMemory(note)
                 }
-                functionOutput(ws, callId, "ok", resume = false)
+                functionOutput(ws, callId, "ok", resume = true)
             }
             "research_start" -> {
                 val a = agent
@@ -937,7 +952,7 @@ class OpenAIRealtime(
                         if (down && !tilting) " If their desk isn't in the photo, tell them you can't see " +
                             "it from here and offer to look if they hold things up to you." else ""
                 }
-                functionOutput(ws, callId, result)
+                functionOutput(ws, callId, result, resumeInstructions = "You just received a photo from your camera. Describe what you actually see in it, briefly and warmly, in the same language as the conversation. If it shows nothing recognizable, say so honestly instead of guessing.")
                 status = "Listening… (tap to end)"
             }
         }

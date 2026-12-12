@@ -22,3 +22,13 @@ before any fix (Gate A exit criterion).
 - Provider errors: 2x "Cancellation failed: no active response found" (REG-12)
 - Tokens today reached 608875 (cumulative In 906423) — ambient turns + 79 tool schemas + 6391-char instructions (REG-02)
 Conclusion: 30s perception = silent dead turns (REG-11) + 30s quiet session-end/cold restart (REG-01) + ambient-turn waste (REG-02). NOT microphone, NOT endpointing, NOT local tool execution.
+
+
+## Post-fix guided session (2026-12-12 23:33+, build 377b2ed)
+- Owner report: replies lighter/faster ✓ (subjective) — tokens today 608875→714845 during session
+- Turns with audio: 17 (log cumulative incl. pre-fix turns; post-fix segment t10+ shows audio on most real turns)
+- TTFA median 899ms (n=17 incl. pre-fix), endpointing median 37ms — local pipeline is NOT the bottleneck
+- look turn: capture+upload 459ms ✓, but ZERO audio after result (REG-14)
+- go_to_sleep called by model 2x → session resets (REG-15)
+- transcript capture broken by REG-13 (wrong GA key removed instead of corrected)
+Fixes written (unbuilt): REG-13 correct transcription key; REG-14 look speak-now instructions; REG-11/12 already in this build.
