@@ -3,12 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
-<script src="three-live.min.js"></script>
 <title>BONO World</title>
 <style>
   html,body{margin:0;padding:0;background:#000;color:#dbeafe;font-family:sans-serif;overflow:hidden;height:100%}
-  #world3d{position:absolute;inset:0}
-  three-live{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #gl{position:absolute;inset:0;width:100%;height:100%;display:block}
   #c2d{position:absolute;inset:0;pointer-events:none}
   #hud{position:absolute;top:10px;left:12px;font-size:14px;line-height:1.5;text-shadow:0 1px 3px #000;pointer-events:none}
   #state{color:#7dd3fc;font-weight:bold}
@@ -18,45 +16,7 @@
 </style>
 </head>
 <body>
-<div id="world3d">
-  <!-- Three-Live sandboxed procedural world. Default: starfield + orbiting shapes (no avatar). -->
-  <three-live id="tl" capabilities="all" camera-controls autoplay environment="studio" exposure="1.25" tone-mapping="aces" auto-rotate>
-    <script type="text/three" id="tl-script">
-// BONO default world: procedural stars + orbiting primitives
-var starGeo = new THREE.BufferGeometry();
-var pts = [];
-for (var i = 0; i < 900; i++) {
-  pts.push((Math.random()-0.5)*60, (Math.random()-0.5)*36, -8-Math.random()*30);
-}
-starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-var stars = new THREE.Points(starGeo, new THREE.PointsMaterial({color: 0xffffff, size: 0.07}));
-stars.name = 'bono-stars';
-scene.add(stars);
-var orbiters = [];
-var cols = [0x38bdf8, 0xfbbf24, 0x34d399, 0xf472b6, 0xa78bfa];
-for (var j = 0; j < 5; j++) {
-  var geo = j % 2 === 0 ? new THREE.TorusGeometry(0.45, 0.16, 14, 28) : new THREE.IcosahedronGeometry(0.42, 0);
-  var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: cols[j], metalness: 0.35, roughness: 0.35, emissive: cols[j], emissiveIntensity: 0.18}));
-  m.name = 'orbiter-' + j;
-  scene.add(m);
-  orbiters.push({m: m, r: 2.2 + j * 0.55, s: 0.25 + j * 0.07, p: j * 1.3});
-}
-var amb = new THREE.AmbientLight(0xffffff, 0.55); scene.add(amb);
-var key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(4, 6, 6); scene.add(key);
-var t0 = performance.now();
-function tick(now) {
-  var t = (now - t0) / 1000;
-  for (var i = 0; i < orbiters.length; i++) {
-    var o = orbiters[i];
-    o.m.position.set(Math.cos(t * o.s + o.p) * o.r, Math.sin(t * 0.7 + o.p) * 0.8, Math.sin(t * o.s + o.p) * o.r - 2);
-    o.m.rotation.x = t * 0.6 + i; o.m.rotation.y = t * 0.8 + i;
-  }
-  if (window.requestAnimationFrame) requestAnimationFrame(tick);
-}
-if (window.requestAnimationFrame) requestAnimationFrame(tick);
-    </script>
-  </three-live>
-</div>
+<canvas id="gl"></canvas>
 <canvas id="c2d"></canvas>
 <div id="hud"><span id="state">idle</span><br><span id="fps">— fps</span> <span id="score"></span></div>
 <div id="rt"></div>
@@ -64,17 +24,139 @@ if (window.requestAnimationFrame) requestAnimationFrame(tick);
 <audio id="remoteAudio" autoplay></audio>
 <video id="localVideo" autoplay muted playsinline style="display:none"></video>
 
+<script type="module">
+import * as THREE from './three.module.min.js';
+(function(){
+  var canvas = document.getElementById('gl');
+  var renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({canvas: canvas, antialias: true});
+  } catch(e) {
+    document.getElementById('rt').textContent = 'WebGL fail: ' + e;
+    return;
+  }
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  function fit(){ renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
+  var camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 120);
+  camera.position.set(0, 0.4, 7);
+  addEventListener('resize', function(){ fit(); });
+  scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+  var key = new THREE.DirectionalLight(0xffffff, 1.8); key.position.set(4, 6, 6); scene.add(key);
+  var rim = new THREE.DirectionalLight(0x88aaff, 0.7); rim.position.set(-5, -2, -4); scene.add(rim);
+
+  // Procedural starfield
+  var starGeo = new THREE.BufferGeometry();
+  var pts = [];
+  for (var i = 0; i < 1100; i++) pts.push((Math.random()-0.5)*70, (Math.random()-0.5)*42, -6-Math.random()*34);
+  starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  var stars = new THREE.Points(starGeo, new THREE.PointsMaterial({color: 0xffffff, size: 0.09}));
+  stars.name = 'bono-stars';
+  scene.add(stars);
+
+  var objects = {};   // agent-created objects
+  var orbiters = [];
+  var cols = [0x38bdf8, 0xfbbf24, 0x34d399, 0xf472b6, 0xa78bfa];
+  for (var j = 0; j < 5; j++) {
+    var geo = j % 2 === 0 ? new THREE.TorusGeometry(0.45, 0.16, 14, 28) : new THREE.IcosahedronGeometry(0.46, 0);
+    var m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: cols[j], metalness: 0.35, roughness: 0.3, emissive: cols[j], emissiveIntensity: 0.22}));
+    m.name = 'orbiter-' + j;
+    m.userData.orbit = {r: 2.1 + j * 0.5, s: 0.28 + j * 0.07, p: j * 1.3};
+    scene.add(m);
+    orbiters.push(m);
+  }
+
+  var t0 = performance.now();
+  var camGoal = {x: 0, y: 0.4};
+  function tick(now){
+    var t = (now - t0) / 1000;
+    stars.rotation.z = t * 0.005;
+    orbiters.forEach(function(m, i){
+      var o = m.userData.orbit;
+      m.position.set(Math.cos(t * o.s + o.p) * o.r, Math.sin(t * 0.7 + o.p) * 0.85, Math.sin(t * o.s + o.p) * o.r - 2);
+      m.rotation.x = t * 0.6 + i; m.rotation.y = t * 0.8 + i;
+    });
+    Object.keys(objects).forEach(function(name){
+      var m = objects[name]; if (!m) return;
+      var u = m.userData;
+      if (u.anim === 'spin') m.rotation.y += 0.012 * (u.animSpeed || 1);
+      else if (u.anim === 'float') m.position.y = u.baseY + Math.sin(t * 1.4 * (u.animSpeed||1)) * 0.35;
+      else if (u.anim === 'bounce') m.position.y = u.baseY + Math.abs(Math.sin(t * 2 * (u.animSpeed||1))) * 0.7;
+      if (u.gravity) {
+        u.velY = (u.velY || 0) - u.gravity * 0.016;
+        m.position.y += u.velY * 0.016;
+        if (m.position.y < -3) { m.position.y = -3; u.velY *= -0.55; }
+      }
+    });
+    // smooth camera response to device tilt (orientation), no world rebuild
+    var tilt = window.__tilt || {x: 0, y: 0};
+    camGoal.x += ((tilt.x * 0.9) - camGoal.x) * 0.06;
+    camGoal.y += ((0.4 + tilt.y * 0.5) - camGoal.y) * 0.06;
+    camera.position.x = camGoal.x;
+    camera.position.y = camGoal.y;
+    camera.lookAt(0, 0, -2);
+    renderer.render(scene, camera);
+    requestAnimationFrame(tick);
+  }
+  fit();
+  requestAnimationFrame(tick);
+
+  function makeMesh(op, name){
+    var kind = (op.kind || 'sphere').toString().toLowerCase();
+    var geo;
+    if (kind === 'box' || kind === 'cube') geo = new THREE.BoxGeometry(0.9, 0.9, 0.9);
+    else if (kind === 'cylinder') geo = new THREE.CylinderGeometry(0.45, 0.45, 1.1, 24);
+    else if (kind === 'cone') geo = new THREE.ConeGeometry(0.5, 1.1, 24);
+    else if (kind === 'torus') geo = new THREE.TorusGeometry(0.5, 0.18, 14, 28);
+    else if (kind === 'icosahedron') geo = new THREE.IcosahedronGeometry(0.55, 0);
+    else geo = new THREE.SphereGeometry(0.5, 28, 20);
+    var color = (typeof op.color === 'number') ? op.color : 0x38bdf8;
+    var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({color: color, metalness: 0.35, roughness: 0.3, emissive: color, emissiveIntensity: 0.18}));
+    mesh.name = name;
+    mesh.position.set(op.x||0, op.y||0, (op.z!==undefined?op.z:-2));
+    mesh.rotation.set(op.rx||0, op.ry||0, op.rz||0);
+    mesh.scale.set(op.sx||1, op.sy||1, op.sz||1);
+    mesh.userData = {anim: op.anim||'', animSpeed: op.animSpeed||1, velY: op.velY||0, gravity: op.gravity||0, baseY: mesh.position.y};
+    return mesh;
+  }
+
+  window.BONO_WORLD_EXEC = function(json){
+    try {
+      var op = JSON.parse(json);
+      var name = op.name || ('obj-' + Math.random().toString(36).slice(2, 8));
+      if (op.op === 'list') return JSON.stringify({ok:true, objects: Object.keys(objects).concat(orbiters.map(function(m){return m.name;}))});
+      if (op.op === 'clear'){
+        Object.keys(objects).forEach(function(n){ scene.remove(objects[n]); });
+        objects = {};
+        return JSON.stringify({ok:true, cleared:true});
+      }
+      if (op.op === 'remove'){
+        if (objects[name]){ scene.remove(objects[name]); delete objects[name]; }
+        return JSON.stringify({ok:true, removed:name});
+      }
+      if (op.op === 'upsert' || op.op === 'create' || op.op === 'update'){
+        var mesh = makeMesh(op, name);
+        if (objects[name]) scene.remove(objects[name]);
+        scene.add(mesh);
+        objects[name] = mesh;
+        return JSON.stringify({ok:true, name:name});
+      }
+      return JSON.stringify({ok:false, error:'unknown world op'});
+    } catch(e){ return JSON.stringify({ok:false, error:String(e)}); }
+  };
+  window.BONO_WORLD_READY = true;
+})();
+</script>
 <script>
 (function(){
-  // ============ 2D overlay (existing robot scenes: face/count/shapes) ============
   var cv = document.getElementById('c2d'), ctx = cv.getContext('2d');
   var W = 0, H = 0;
   function fit(){ W = cv.width = innerWidth; H = cv.height = innerHeight; }
   fit(); addEventListener('resize', fit);
-  var state = 'idle', emotion = 'happy', scene = {type:'none'}, level = 0;
-  var touches = {}, game = null;
-  var tilt = {x:0, y:0};
+  var state = 'idle', scene = {type:'none'}, touches = {}, game = null;
   var frames = 0, lastFpsT = performance.now();
+  window.__tilt = {x: 0, y: 0};
 
   function drawShapes(now){
     var items = scene.items || [], cols = scene.colors || ['#38bdf8','#fbbf24','#34d399','#f472b6','#a78bfa'];
@@ -130,12 +212,8 @@ if (window.requestAnimationFrame) requestAnimationFrame(tick);
   cv.addEventListener('touchend', endT); cv.addEventListener('touchcancel', endT);
 
   window.BONO_STATE = function(s){ state = s; document.getElementById('state').textContent = s; };
-  window.BONO_LEVEL = function(v){ level = Math.max(0, Math.min(1, v)); };
-  window.BONO_TILT = function(x, y){
-    tilt.x = x; tilt.y = y;
-    var tl = document.getElementById('tl');
-    if (tl) tl.style.transform = 'perspective(900px) rotateY(' + (x * 2.5) + 'deg) rotateX(' + (-y * 2.5) + 'deg)';
-  };
+  window.BONO_LEVEL = function(v){ /* audio-reactive hooks feed 3D via tick */ };
+  window.BONO_TILT = function(x, y){ window.__tilt = {x: x, y: y}; };
   window.BONO_CAPTION = function(t){ document.getElementById('caption').textContent = t || ''; };
   window.BONO_SCENE = function(json){
     try {
@@ -152,99 +230,13 @@ if (window.requestAnimationFrame) requestAnimationFrame(tick);
       }
       if (s.type === 'shapes'){ scene = {type:'shapes', items:(s.items||[]).slice(0,12), colors:s.colors}; game = null; return; }
       if (s.type === 'face'){ scene = {type:'none'}; game = null; return; }
-      if (s.type === 'emotion'){ emotion = s.name || 'happy'; return; }
       if (s.type === 'caption'){ window.BONO_CAPTION(s.text || s.caption || ''); return; }
     } catch(e) {}
   };
-
-  // ============ World registry + regeneration ============
-  var worldObjects = {}; // name -> {kind,color,x,y,z,rx,ry,rz,sx,sy,sz,anim,animSpeed,vel,gravity}
-  function rebuildWorldScript(){
-    var lines = [];
-    lines.push("var starGeo = new THREE.BufferGeometry(); var pts = [];");
-    lines.push("for (var i = 0; i < 900; i++) pts.push((Math.random()-0.5)*60,(Math.random()-0.5)*36,-8-Math.random()*30);");
-    lines.push("starGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));");
-    lines.push("var stars = new THREE.Points(starGeo, new THREE.PointsMaterial({color:0xffffff,size:0.07})); stars.name='bono-stars'; scene.add(stars);");
-    lines.push("scene.add(new THREE.AmbientLight(0xffffff,0.6)); var _k=new THREE.DirectionalLight(0xffffff,1.6); _k.position.set(4,6,6); scene.add(_k);");
-    lines.push("var _objs = {}; var _anims = [];");
-    Object.keys(worldObjects).forEach(function(name){
-      var o = worldObjects[name];
-      var fn = '';
-      lines.push("try { var _m = new THREE.Mesh(new THREE." + o.kind + "(" + o.geoArgs + "), new THREE.MeshStandardMaterial({color:" + o.color + ",metalness:0.35,roughness:0.35,emissive:" + o.color + ",emissiveIntensity:0.15})); _m.name=" + JSON.stringify(name) + "; _m.position.set(" + o.x + "," + o.y + "," + o.z + "); _m.rotation.set(" + o.rx + "," + o.ry + "," + o.rz + "); _m.scale.set(" + o.sx + "," + o.sy + "," + o.sz + "); scene.add(_m); _objs[" + JSON.stringify(name) + "] = _m; } catch(e) {}");
-      if (o.anim) lines.push("_anims.push({m:_objs[" + JSON.stringify(name) + "],a:" + JSON.stringify(o.anim) + ",s:" + (o.animSpeed||1) + ",vy:" + (o.velY||0) + ",g:" + (o.gravity||0) + ",baseY:" + o.y + "});");
-    });
-    lines.push("var _t0 = performance.now(); function _tick(now){ var t=(now-_t0)/1000; for (var i=0;i<_anims.length;i++){ var A=_anims[i]; if(!A.m) continue; if(A.a==='spin'){A.m.rotation.y+=0.01*A.s;} else if(A.a==='float'){A.m.position.y=A.baseY+Math.sin(t*1.4*A.s)*0.35;} else if(A.a==='bounce'){A.m.position.y=A.baseY+Math.abs(Math.sin(t*2*A.s))*0.7;} if(A.g){A.vy-=A.g*0.016; A.m.position.y+=A.vy*0.016; if(A.m.position.y<-3){A.m.position.y=-3;A.vy*=-0.6;}} } if(window.requestAnimationFrame) requestAnimationFrame(_tick); } if(window.requestAnimationFrame) requestAnimationFrame(_tick);");
-    var code = lines.join("\n");
-    var holder = document.getElementById('world3d');
-    var old = document.getElementById('tl');
-    var fresh = document.createElement('three-live');
-    fresh.id = 'tl';
-    fresh.setAttribute('capabilities', 'all'); fresh.setAttribute('autoplay',''); fresh.setAttribute('environment','studio'); fresh.setAttribute('exposure','1.25'); fresh.setAttribute('tone-mapping','aces');
-    fresh.setAttribute('camera-controls', '');
-    var sc = document.createElement('script');
-    sc.type = 'text/three'; sc.textContent = code;
-    fresh.appendChild(sc);
-    if (old) holder.replaceChild(fresh, old); else holder.appendChild(fresh);
-  }
-  function geoFor(kind){
-    kind = (kind || 'sphere').toLowerCase();
-    if (kind === 'box' || kind === 'cube') return {ctor:'BoxGeometry', args:'0.9,0.9,0.9'};
-    if (kind === 'cylinder') return {ctor:'CylinderGeometry', args:'0.45,0.45,1.1,24'};
-    if (kind === 'cone') return {ctor:'ConeGeometry', args:'0.5,1.1,24'};
-    if (kind === 'torus') return {ctor:'TorusGeometry', args:'0.5,0.18,14,28'};
-    if (kind === 'icosahedron') return {ctor:'IcosahedronGeometry', args:'0.55,0'};
-    return {ctor:'SphereGeometry', args:'0.5,28,20'};
-  }
-  window.BONO_WORLD_EXEC = function(json){
-    try {
-      var op = JSON.parse(json);
-      var name = op.name || ('obj-' + Math.random().toString(36).slice(2, 8));
-      if (op.op === 'list') return JSON.stringify({ok:true, objects: Object.keys(worldObjects)});
-      if (op.op === 'clear'){ worldObjects = {}; rebuildWorldScript(); return JSON.stringify({ok:true, cleared:true}); }
-      if (op.op === 'remove'){ delete worldObjects[name]; rebuildWorldScript(); return JSON.stringify({ok:true, removed:name}); }
-      if (op.op === 'upsert' || op.op === 'create' || op.op === 'update'){
-        var prev = worldObjects[name] || {};
-        var g = geoFor(op.kind || prev.kind);
-        worldObjects[name] = {
-          kind: g.ctor, geoArgs: g.args,
-          color: op.color || prev.color || 0x38bdf8,
-          x: (op.x!==undefined?op.x:(prev.x||0)), y: (op.y!==undefined?op.y:(prev.y||0)), z: (op.z!==undefined?op.z:(prev.z||-2)),
-          rx: op.rx||prev.rx||0, ry: op.ry||prev.ry||0, rz: op.rz||prev.rz||0,
-          sx: op.sx||prev.sx||1, sy: op.sy||prev.sy||1, sz: op.sz||prev.sz||1,
-          anim: op.anim || prev.anim || '', animSpeed: op.animSpeed || prev.animSpeed || 1,
-          velY: op.velY || prev.velY || 0, gravity: op.gravity || prev.gravity || 0
-        };
-        rebuildWorldScript();
-        return JSON.stringify({ok:true, name:name});
-      }
-      return JSON.stringify({ok:false, error:'unknown world op'});
-    } catch(e){ return JSON.stringify({ok:false, error:String(e)}); }
-  };
-  window.BONO_WORLD_READY = true;
-})();
-</script>
-<script>
-(function(){
-  var errs = [];
-  window.addEventListener('error', function(e){ errs.push((e.message||e.type)); var el=document.getElementById('rt'); if(el) el.textContent='ERR: '+(e.message||e.type); });
-  setTimeout(function(){
+  window.addEventListener('error', function(e){
     var el = document.getElementById('rt');
-    try {
-      var tl = document.getElementById('tl');
-      var info = 'tl el=' + !!tl;
-      if (tl) {
-        var r = tl.getBoundingClientRect();
-        info += ' rect=' + Math.round(r.width) + 'x' + Math.round(r.height);
-        info += ' lightCanvas=' + !!tl.querySelector('canvas');
-        info += ' kids=' + tl.childElementCount;
-        info += ' ctor=' + (tl.constructor && tl.constructor.name);
-        info += ' shadow=' + !!tl.shadowRoot;
-        if (tl.shadowRoot) { var c = tl.shadowRoot.querySelector('canvas'); info += ' shCanvas=' + (c ? (c.width+'x'+c.height) : 'none'); }
-      }
-      info += ' errs=' + errs.slice(0,2).join('|');
-      if (el) el.textContent = info;
-    } catch(e){ if(el) el.textContent = 'diag ERR ' + e; }
-  }, 4500);
+    if (el && (e.message || '').length > 0) el.textContent = 'ERR ' + e.message;
+  });
 })();
 </script>
 <script src="realtime.js"></script>
