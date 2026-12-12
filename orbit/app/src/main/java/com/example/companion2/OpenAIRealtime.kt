@@ -236,13 +236,16 @@ class OpenAIRealtime(
         val audioIn = JSONObject()
             .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
             .put("turn_detection", turnDetection)
-            .put("input_audio_transcription", JSONObject().put("model", "gpt-4o-mini-transcribe"))
+        // NOTE: GA session.update has no audio.input.input_audio_transcription
+        // (server rejected it live: Unknown parameter) — transcript deltas are
+        // handled opportunistically in handle() if the server emits them.
         val audioOut = JSONObject()
             .put("format", JSONObject().put("type", "audio/pcm").put("rate", 24000))
             .put("voice", settings.openaiVoice.trim().ifBlank { "marin" })
             .put("speed", 1.0)
         val session = JSONObject()
             .put("type", "realtime")
+            .put("output_modalities", JSONArray().put("audio"))
             .put("instructions", instructions())
             .put("audio", JSONObject().put("input", audioIn).put("output", audioOut))
         val tools = toolDeclarations()
