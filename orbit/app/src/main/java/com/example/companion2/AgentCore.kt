@@ -64,7 +64,7 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
             .put("steps", 0)
         taskFile(o.getString("id")).writeText(o.toString(2))
         submitStored(o)
-        emit(JSONObject(o, o.keys().asSequence().toList()))
+        emit(JSONObject(o.toString()))
         return o
     }
 
@@ -118,7 +118,7 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
         if (progress != null) o.put("progress", progress)
         if (note != null) o.put("note", note)
         save(o)
-        emit(JSONObject(o, o.keys().asSequence().toList()))
+        emit(JSONObject(o.toString()))
     }
 
     // One bounded reasoning pass via Responses (web search allowed): objective ->
