@@ -9,6 +9,36 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
+// Shared usage accounting: lifetime counters (legacy fields) + today's total
+// against the configured daily budget. Used by Realtime and Responses paths.
+object UsageTracker {
+    fun add(settings: Settings, inputTokens: Long, outputTokens: Long) {
+        settings.openaiTokensIn = ((settings.openaiTokensIn.toLongOrNull() ?: 0) + inputTokens).toString()
+        settings.openaiTokensOut = ((settings.openaiTokensOut.toLongOrNull() ?: 0) + outputTokens).toString()
+        val today = java.time.LocalDate.now().toString()
+        if (settings.tokensTodayDate != today) {
+            settings.tokensTodayDate = today
+            settings.tokensToday = "0"
+        }
+        settings.tokensToday = ((settings.tokensToday.toLongOrNull() ?: 0) + inputTokens + outputTokens).toString()
+    }
+
+    fun overBudget(settings: Settings): Boolean {
+        val budget = settings.dailyTokenBudget.toLongOrNull() ?: 0
+        if (budget <= 0) return false
+        if (settings.tokensTodayDate != java.time.LocalDate.now().toString()) return false
+        return (settings.tokensToday.toLongOrNull() ?: 0) >= budget
+    }
+
+    fun todayText(settings: Settings): String {
+        val today = if (settings.tokensTodayDate == java.time.LocalDate.now().toString())
+            settings.tokensToday else "0"
+        val budget = settings.dailyTokenBudget.toLongOrNull() ?: 0
+        return "Tokens today: $today" + (if (budget > 0) " of $budget daily budget" else " (no daily budget set)") +
+            ". Lifetime: ${settings.openaiTokensIn} in / ${settings.openaiTokensOut} out."
+    }
+}
+
 // Lightweight persistent agent runtime (B1 foundation): tasks are JSON files
 // under workspace/tasks/, executed on a background pool via the Responses API
 // so the voice conversation continues uninterrupted. State survives restart:
@@ -48,6 +78,15 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
     private fun emit(o: JSONObject) {
         try { onTaskEvent?.invoke(o) } catch (e: Exception) { }
         synchronized(listeners) { listeners.forEach { try { it(o) } catch (e: Exception) { } } }
+    }
+
+    fun resultText(idPrefix: String): String {
+        val t = list(20).firstOrNull { it.optString("id").startsWith(idPrefix) }
+            ?: return "No such task."
+        val id = t.optString("id")
+        val art = File(File(workspace.dir, "artifacts"), "$id.md")
+        val body = try { if (art.exists()) art.readText() else t.optString("result") } catch (e: Exception) { t.optString("result") }
+        return "Task $id [${t.optString("state")}]: ${t.optString("objective")}\n\n${body.take(3500)}"
     }
 
     fun start(objective: String): JSONObject {
@@ -134,6 +173,11 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
             save(o); emit(o)
             return
         }
+        if (UsageTracker.overBudget(settings)) {
+            o.put("error", "Daily token budget reached (${settings.tokensToday}/${settings.dailyTokenBudget}). Raise it in Settings or wait until tomorrow.")
+            setState(o, "FAILED", 100)
+            return
+        }
         setState(o, "RUNNING", 10)
         val startedAt = System.currentTimeMillis()
         val deadlineMs = 10 * 60 * 1000L
@@ -143,15 +187,16 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
                 append("Complete this objective thoroughly and return a concise, well-structured result with sources when you use web search.\n\nObjective: ")
                 append(o.optString("objective"))
                 append("\n\nWorkspace context:\n").append(wsContext)
+                append("\n\nCite sources inline when you use web search. Never invent sources or URLs.")
             }
-            val reply = ResponsesClient.ask(key, settings.openaiModel.trim(), prompt, webSearch = true)
+            val model = settings.responsesModel.trim().ifBlank { settings.openaiModel.trim() }
+            val reply = ResponsesClient.ask(key, model, prompt, webSearch = true)
             if (flag.get() || System.currentTimeMillis() > startedAt + deadlineMs) {
                 setState(o, "CANCELLED", note = "cancelled or timed out")
                 return
             }
             o.put("steps", o.optInt("steps") + 1)
-            settings.openaiTokensIn = ((settings.openaiTokensIn.toLongOrNull() ?: 0) + reply.inputTokens).toString()
-            settings.openaiTokensOut = ((settings.openaiTokensOut.toLongOrNull() ?: 0) + reply.outputTokens).toString()
+            UsageTracker.add(settings, reply.inputTokens, reply.outputTokens)
             val text = reply.text
             if (text.isNullOrBlank()) {
                 o.put("error", reply.error ?: "empty result")
@@ -159,7 +204,9 @@ class AgentCore(private val workspace: Workspace, private val settings: Settings
                 return
             }
             val artDir = File(workspace.dir, "artifacts").apply { mkdirs() }
-            File(artDir, "$id.md").writeText("# Task $id\n\n${o.optString("objective")}\n\n$text\n")
+            val srcBlock = if (reply.sources.isNotEmpty()) "\n\n## Sources\n" + reply.sources.distinct().joinToString("\n") { "- $it" } else ""
+            File(artDir, "$id.md").writeText("# Task $id\n\n${o.optString("objective")}\n\n$text\n$srcBlock\n")
+            o.put("sources", org.json.JSONArray(reply.sources.distinct()))
             o.put("result", text.take(2000))
             setState(o, "DONE", 100)
         } catch (e: Exception) {

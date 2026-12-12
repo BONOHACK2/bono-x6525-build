@@ -125,6 +125,10 @@ class Settings(context: Context) {
     var openaiTokensIn by text("openaiTokensIn", "0")   // lifetime input tokens (Realtime+Responses)
     var openaiTokensOut by text("openaiTokensOut", "0") // lifetime output tokens
     var contextBudgetTokens by text("contextBudgetTokens", "24000") // compaction budget (estimated tokens)
+    var responsesModel by text("responsesModel", "")            // blank = same as openaiModel
+    var dailyTokenBudget by text("dailyTokenBudget", "0")       // 0 = off; enforced before agent tasks
+    var tokensToday by text("tokensToday", "0")                 // input+output tokens today
+    var tokensTodayDate by text("tokensTodayDate", "")          // yyyy-MM-dd of tokensToday
     var voice by text("voice", "Puck")
     var personality by text("personality", DEFAULT_PERSONALITY)
     var companionName by text("companionName", "Orbit")  // what it's called

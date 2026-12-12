@@ -19,7 +19,7 @@ object ResponsesClient {
         .build()
     private val JSON = "application/json".toMediaType()
 
-    data class Reply(val text: String?, val inputTokens: Long, val outputTokens: Long, val error: String?)
+    data class Reply(val text: String?, val inputTokens: Long, val outputTokens: Long, val error: String?, val sources: List<String> = emptyList())
 
     // One-shot text request. system may be blank; webSearch adds the hosted tool.
     fun ask(key: String, model: String, prompt: String, system: String = "", webSearch: Boolean = false): Reply {
@@ -80,15 +80,26 @@ object ResponsesClient {
         if (direct.isNotBlank()) return Reply(direct, inTok, outTok, null)
         val out = root.optJSONArray("output") ?: return Reply(null, inTok, outTok, "empty response")
         val sb = StringBuilder()
+        val sources = LinkedHashSet<String>()
         for (i in 0 until out.length()) {
             val content = out.optJSONObject(i)?.optJSONArray("content") ?: continue
             for (j in 0 until content.length()) {
-                val t = content.optJSONObject(j)?.optString("text")
+                val part = content.optJSONObject(j)
+                val t = part?.optString("text")
                 if (!t.isNullOrBlank()) sb.append(t)
+                val anns = part?.optJSONArray("annotations")
+                if (anns != null) for (k in 0 until anns.length()) {
+                    val a = anns.optJSONObject(k) ?: continue
+                    if (a.optString("type") == "url_citation") {
+                        val url = a.optString("url")
+                        val title = a.optString("title")
+                        if (url.isNotBlank()) sources.add(if (title.isNotBlank()) "$title — $url" else url)
+                    }
+                }
             }
         }
         val text = sb.toString().trim()
-        return Reply(text.ifBlank { null }, inTok, outTok, if (text.isBlank()) "empty response" else null)
+        return Reply(text.ifBlank { null }, inTok, outTok, if (text.isBlank()) "empty response" else null, sources.toList())
     }
 
     // Validates a key against GET /v1/models and reports the realtime-capable
