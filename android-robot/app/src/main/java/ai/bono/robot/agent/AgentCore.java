@@ -1088,6 +1088,12 @@ public class AgentCore {
         toolMap.put("world_remove_object", toolMap.get("object_remove"));
     }
 
+
+    private void copyWorldArgs(JSONObject op, JSONObject a) throws Exception {
+        String[] keys = {"name","kind","color","x","y","z","rx","ry","rz","sx","sy","sz","anim","animSpeed","velY","gravity"};
+        for (String k : keys) if (a.has(k)) op.put(k, a.get(k));
+    }
+
     public List<ToolDef> allTools() { return new ArrayList<>(toolMap.values()); }
 
     public JSONObject executeTool(String name, JSONObject args, AtomicBoolean cancel) {

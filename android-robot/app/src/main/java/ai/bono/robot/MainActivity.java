@@ -46,6 +46,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.ScrollView;
 import android.widget.Toast;
 
@@ -108,6 +109,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean speaking = false;
     private volatile String pendingImageB64 = null;
+    private volatile java.util.function.Consumer<String> imageCallbackB64 = null;
     private ImageReader stillReader;
     private long lastTiltMs = 0;
 
