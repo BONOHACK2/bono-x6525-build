@@ -134,7 +134,6 @@ class Settings(context: Context) {
     var heartbeatMinutes by number("heartbeatMinutes", 30f)   // heartbeat interval
     var autonomyLevel by number("autonomyLevel", 1f)          // 0=off, 1=scheduled only, 2=+resume pending
     var emergencyStop by switch("emergencyStop", false)       // blocks new agent/scheduler starts
-    var langLock by text("langLock", "")                // locked reply language, survives sessions
     var diagOn by switch("diagOn", true)                // latency diagnostics (workspace/logs)
     var voice by text("voice", "Puck")
     var personality by text("personality", DEFAULT_PERSONALITY)

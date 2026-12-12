@@ -869,14 +869,6 @@ class OpenAIRealtime(
                 if (mins >= 1) settings.heartbeatMinutes = mins.toFloat()
                 functionOutput(ws, callId, "Heartbeat ${if (settings.heartbeatOn) "on" else "off"}, every ${settings.heartbeatMinutes.toInt()} minutes.", resume = false)
             }
-            "set_language" -> {
-                val lang = args.optString("language").trim()
-                if (lang.isNotBlank()) {
-                    settings.langLock = lang
-                    sendJson(JSONObject().put("type", "session.update").put("session", sessionConfig()))
-                }
-                functionOutput(ws, callId, if (lang.isBlank()) "Which language?" else "ok", resume = lang.isBlank())
-            }
             "context_status" -> {
                 val cm = contextManager
                 val tr = synchronized(transcript) { transcript.toString() }
@@ -1030,10 +1022,6 @@ class OpenAIRealtime(
     // Same personality/memory/rules block the Gemini fallback sends, so both
     // providers sound like the same Orbit.
     private fun instructions(): String = buildString {
-        val lang = settings.langLock.trim()
-        if (lang.isNotBlank()) {
-            append("IMPORTANT — locked conversation language: $lang. ALWAYS reply in $lang, even if the person mixes in English/French words. Never switch language unless they call set_language.\n\n")
-        }
         append("Your name is ${settings.companionName.trim().ifBlank { "Orbit" }}. ")
         append(
             "People call you Orbit or Orby. \"Orby\" isn't a real word, so it often comes through as " +
@@ -1348,7 +1336,6 @@ class OpenAIRealtime(
         f1("learn_note", "Save a verified lesson learned (from a correction, outcome, or discovery) to long-term learning memory.", "lesson", "string", "The lesson, one line.")
         f1("what_learned", "List lessons learned so far, optionally filtered by query.", "query", "string", "Filter words, or empty for all.")
         f1("forget_lesson", "Delete a learned lesson by id prefix (from what_learned search via memory ids).", "id", "string", "Lesson id prefix.")
-        f1("set_language", "Lock the conversation language when the person says to speak a specific language (Arabic, Darija, English, French...). Persists across sessions and applies immediately.", "language", "string", "Language to lock, e.g. 'Moroccan Darija (Arabic script)'.")
         cmd("context_status", "Report actual context usage (estimated tokens, budget, compactions) when asked.")
         cmd("context_compact", "Compact/summarize the conversation context when the person asks ('Compact your context', 'clear your memory of this chat'). Keeps a durable summary for future sessions.")
         f1("memory_search", "Search long-term memory for facts/preferences relevant to what the person is asking. Use before answering questions about what you remember.", "query", "string", "Words to search for.")
