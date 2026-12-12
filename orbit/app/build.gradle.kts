@@ -45,9 +45,24 @@ android {
         }
     }
 
+    signingConfigs {
+        // Persistent relative debug key (cached in CI): updates install over the
+        // previous build instead of failing INSTALL_FAILED_UPDATE_INCOMPATIBLE.
+        create("persistDebug") {
+            val ks = rootProject.file("ci-keys/debug.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         // The app reads BuildConfig.GEMINI_API_KEY as a fallback when no key is entered in settings
         debug {
+            signingConfig = signingConfigs.getByName("persistDebug")
             // Test builds run from Android Studio use your own key from local.properties
             buildConfigField("String", "GEMINI_API_KEY", "\"${localProps.getProperty("GEMINI_API_KEY", "")}\"")
         }

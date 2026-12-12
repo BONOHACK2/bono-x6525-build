@@ -17,3 +17,5 @@ CLAUDE.local.md
 keystore.properties
 # Python
 __pycache__/
+
+ci-keys/
