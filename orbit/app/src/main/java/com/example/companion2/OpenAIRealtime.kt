@@ -324,28 +324,34 @@ class OpenAIRealtime(
         ws.send(JSONObject().put("type", "input_audio_buffer.append").put("audio", data).toString())
     }
 
+    // Correct 3:2 linear-interpolation upsample: n samples at 16kHz -> (n*3/2)
+    // samples at 24kHz. (The first version emitted ~5n bytes instead of 6n,
+    // pitch-shifting speech so the server VAD never recognised it.)
     private fun upsample16to24(pcm: ByteArray): ByteArray {
         val n = pcm.size / 2
         if (n == 0) return pcm
-        val out = ByteArray(((n * 3 + 1) / 2) * 2)
         fun sample(i: Int): Int {
             val idx = i * 2
+            if (idx + 1 >= pcm.size) return 0
             return (pcm[idx].toInt() and 0xFF) or (pcm[idx + 1].toInt() shl 8)
         }
-        var o = 0
-        for (i in 0 until n) {
-            val a = sample(i)
-            val b = if (i + 1 < n) sample(i + 1) else a
-            val m = (a + b) / 2
-            out[o++] = (a and 0xFF).toByte(); out[o++] = (a shr 8).toByte()
-            out[o++] = (m and 0xFF).toByte(); out[o++] = (m shr 8).toByte()
-            if (i % 2 == 1 && i + 1 < n) {
-                val c = sample(i + 1)
-                val m2 = (b + c) / 2
-                out[o++] = (b and 0xFF).toByte(); out[o++] = (b shr 8).toByte()
-            }
+        fun putSample(out: ByteArray, bytePos: Int, v: Int) {
+            val c = v.coerceIn(-32768, 32767)
+            out[bytePos] = (c and 0xFF).toByte()
+            out[bytePos + 1] = (c shr 8).toByte()
         }
-        return out.copyOf(o)
+        val outCount = n * 3 / 2
+        val out = ByteArray(outCount * 2)
+        for (j in 0 until outCount) {
+            val srcPos = j * 2.0 / 3.0
+            val i0 = srcPos.toInt()
+            val frac = srcPos - i0
+            val a = sample(i0)
+            val b = sample(minOf(i0 + 1, n - 1))
+            val v = (a + (b - a) * frac).toInt()
+            putSample(out, j * 2, v)
+        }
+        return out
     }
 
     private fun handle(ws: WebSocket, text: String) {
@@ -357,6 +363,7 @@ class OpenAIRealtime(
             }
             "session.updated" -> {
                 if (!ready) {
+                    speaker.beginConversation(call = settings.allowInterrupt)
                     ready = true
                     readyAt = System.currentTimeMillis()
                     retries = 0
