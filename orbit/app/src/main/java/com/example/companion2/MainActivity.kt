@@ -186,9 +186,9 @@ class MainActivity : ComponentActivity() {
         val workflows = WorkflowEngine(workspace, settings, memoryDb).also { it.init() }
         val skillRegistry = SkillRegistry(workspace, settings, workflows)
         val learning = LearningManager(workspace, settings, memoryDb)
-        agent.learning = learning
         scheduler.workflows = workflows
         val agent = AgentCore(workspace, settings).also { it.init() }
+        agent.learning = learning
         gemini = if (settings.provider == "gemini") {
             GeminiLive(
                 settings,
