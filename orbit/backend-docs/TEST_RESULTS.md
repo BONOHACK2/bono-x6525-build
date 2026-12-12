@@ -33,3 +33,9 @@
 - Tap-to-talk: Listening (workspace instructions now loaded into OpenAI session).
 - B2-01..10 VERIFIED (seed); B2-13 dynamic-edit behavior test pending owner edit; B1 core IMPLEMENTED (task execution via voice pending owner ask).
 - B3 (MemoryDb) built in run 49024222553; artifact download slow - install when complete.
+
+## 2026-12-12 B9+B11+B12+B13 builds
+- 49031717946 FAILED (SkillRegistry maxByOrNull { it.name() }) -> fixed eb846e7 -> 49031945073 SUCCESS.
+- 49032301777 FAILED (agent used before declaration) -> fixed bb1aa2a -> 49032559480 SUCCESS.
+- Installed apkb1113b: install -r Success; launch pid 26407; tap-talk Listening (screenshot b1113-live.png, squinting listen mood); no FATAL/AndroidRuntime crash lines in logcat tail; PSS 251054 KB; battery 51% temp 38.4C.
+- Voice-exercised backend tools (agent_task/cron/workflow/skills/status_report) still need an owner voice session to move IMPLEMENTED -> VERIFIED.
