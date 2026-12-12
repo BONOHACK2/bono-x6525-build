@@ -852,10 +852,8 @@ public class MainActivity extends Activity implements SensorEventListener {
         final boolean isDoFinal = isDo;
 
         TextView info = new TextView(this);
-        info.setText("Device Owner active: " + isDoFinal + "
-"
-                + "Realtime: " + (realtimeOn ? "ON" : "off") + "
-"
+        info.setText("Device Owner active: " + isDoFinal + "\n"
+                + "Realtime: " + (realtimeOn ? "ON" : "off") + "\n"
                 + "(Provisioning / Lock Task requires explicit owner approval — never auto-applied.)");
         info.setPadding(24, 16, 24, 8);
 

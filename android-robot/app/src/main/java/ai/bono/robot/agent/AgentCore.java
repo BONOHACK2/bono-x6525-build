@@ -602,7 +602,6 @@ public class AgentCore {
             v.put("payload", "{\"action\":\"dream\"}");
             db.insert("automations", null, v);
         }
-    }
 
         Cursor c2 = db.query("automations", new String[]{"id"}, "name=?", new String[]{"weekly-tts-cleanup"}, null, null, null);
         boolean ttsExists = c2.moveToFirst();
@@ -617,6 +616,7 @@ public class AgentCore {
             db.insert("automations", null, v2);
             publish("automation.create", "weekly-tts-cleanup");
         }
+    }
 
     public long automationCreate(String name, String cron, String payload) {
         ContentValues v = new ContentValues();
