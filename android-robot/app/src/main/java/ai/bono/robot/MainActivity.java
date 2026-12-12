@@ -507,7 +507,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 text = (text.substring(0, s) + text.substring(e + 3)).trim();
             }
         }
-        out.put("text", text.isEmpty() ? "…" : text);
+        try { out.put("text", text.isEmpty() ? "…" : text); } catch (Exception ignored) {}
         return out;
     }
 
@@ -634,13 +634,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
         boolean isDo = false;
         try { isDo = dpm.isDeviceOwnerApp(getPackageName()); } catch (Exception ignored) {}
+        final boolean isDoFinal = isDo;
         String msg = "Device Owner active: " + isDo + "\n"
                 + "(Provisioning / Lock Task requires explicit owner approval — never auto-applied.)";
         new AlertDialog.Builder(this)
                 .setTitle("Device protection")
                 .setMessage(msg)
                 .setPositiveButton("Start Lock Task (needs DO)", (d, w) -> {
-                    if (!isDo) {
+                    if (!isDoFinal) {
                         Toast.makeText(this, "Lock Task needs Device Owner first (approval gated)", Toast.LENGTH_LONG).show();
                         return;
                     }
