@@ -310,6 +310,10 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         /** Mint a short-lived Realtime ephemeral token natively (key stays native). */
         @JavascriptInterface public void mintRealtimeToken() {
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) am.setMode(android.media.AudioManager.MODE_NORMAL);
+            } catch (Exception ignored) {}
             new Thread(() -> {
                 String result;
                 try {
