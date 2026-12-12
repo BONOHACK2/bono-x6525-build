@@ -132,7 +132,9 @@ public class AgentCore {
     public static class OpenAiProvider implements ModelProvider {
         private final String endpoint, apiKey, model;
         public OpenAiProvider(String ep, String key, String model) {
-            this.endpoint = ep; this.apiKey = key; this.model = model;
+            this.endpoint = ep == null ? "" : ep.trim();
+            this.apiKey = key == null ? "" : key.trim();
+            this.model = model == null || model.trim().isEmpty() ? "gpt-4o-mini" : model.trim();
         }
         @Override public String id() { return "openai-compatible:" + model; }
         @Override public boolean supportsVision() { return true; }
@@ -201,12 +203,17 @@ public class AgentCore {
         conn.setDoOutput(true);
         try (OutputStream os = conn.getOutputStream()) { os.write(body.toString().getBytes(StandardCharsets.UTF_8.name())); }
         int code = conn.getResponseCode();
-        BufferedReader br = new BufferedReader(new InputStreamReader(
-                code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream(), StandardCharsets.UTF_8.name()));
-        StringBuilder sb = new StringBuilder(); String line;
-        while ((line = br.readLine()) != null) { sb.append(line); if (cancel.get()) break; }
-        br.close();
-        if (code < 200 || code >= 300) return null;
+        java.io.InputStream stream = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        StringBuilder sb = new StringBuilder();
+        if (stream != null) {
+            BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8.name()));
+            String line;
+            while ((line = br.readLine()) != null) { sb.append(line); if (cancel.get()) break; }
+            br.close();
+        }
+        if (code < 200 || code >= 300) {
+            throw new Exception("HTTP " + code + ": " + sb.toString().substring(0, Math.min(220, sb.length())));
+        }
         return new JSONObject(sb.toString());
     }
 
@@ -1146,7 +1153,10 @@ public class AgentCore {
                     resp = provider.chat(msgs, allTools(), activeCancel);
                 } catch (Exception e) {
                     resp = new ModelResponse();
-                    resp.error = true; resp.errorMsg = "provider exception";
+                    resp.error = true;
+                    String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    resp.errorMsg = "provider error: " + m.substring(0, Math.min(220, m.length()));
+                    Log.e(TAG, "provider failed: " + resp.errorMsg);
                 }
                 if (resp.error) {
                     finalText = "⚠ " + resp.errorMsg + " — try again.";
