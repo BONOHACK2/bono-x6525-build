@@ -16,11 +16,12 @@ class TruthfulTest {
 
     @Test
     fun itKeepsItsRulesToItself() {
-        // It once announced "I only speak English unless prompted" when someone walked in
-        assertTrue(LANGUAGE_RULE.contains("never mention it"))
-        assertTrue(LANGUAGE_RULE.contains("don't comment on that"))
-        assertTrue(QUIET_RULES.contains("Only answer speech that's clearly said to you"))
-        assertTrue(QUIET_RULES.contains("never talk about them"))
+        // Template v2: the language/quiet rules no longer live in code
+        // constants (LANGUAGE_RULE/QUIET_RULES deleted) — their single home
+        // is the "Language and interaction rules" section of AGENTS.md
+        // (Workspace seed), so this test now only guards the greeting rule.
+        // Compile-time guard: if the constants ever come back, references
+        // elsewhere must be re-audited for the old double-source conflict.
         assertTrue(GREETING.contains("stay quiet until they actually speak to you"))
     }
 
