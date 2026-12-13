@@ -30,11 +30,11 @@ class PromptManager(
     fun stablePrefix(): String {
         workspace.ensure()
         val parts = listOf(
+            "AGENTS.md" to md("AGENTS.md", 2500),
             "USER.md" to md("USER.md", 1500),
             "MEMORY.md" to md("MEMORY.md", 2000),
             "TOOLS.md" to md("TOOLS.md", 1200),
             "LEARNING.md" to md("LEARNING.md", 1200),
-            "AGENTS.md" to md("AGENTS.md", 2500),
             "IDENTITY.md" to md("IDENTITY.md", 600),
             "SOUL.md" to md("SOUL.md", 1000),
         ).filter { it.second.isNotBlank() }

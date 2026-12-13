@@ -76,13 +76,17 @@ class ContextManager(private val workspace: Workspace, private val settings: Set
             .put("summaryChars", summary.length)
             .put("file", "$stamp.md")
         File(dir, "$stamp.json").writeText(rec.toString(2))
-        // Mirror into MEMORY.md durable section (append, never overwrite).
+        // Template v2: ONE rolling compaction section in MEMORY.md, replaced
+        // on each compaction (never appended per event — that produced 43
+        // duplicate sections on device).
         try {
             val mem = workspace.file("MEMORY.md")
             val existing = if (mem.exists()) mem.readText() else ""
-            if (!existing.contains(stamp)) {
-                mem.appendText("\n\n## Compacted ${at} (${reason})\nSee memory/compactions/$stamp.md\n")
-            }
+            val marker = "## Latest compaction"
+            val legacy = "\n\n## Compacted "
+            val cut = listOf(existing.indexOf(marker), existing.indexOf(legacy)).filter { it >= 0 }.minOrNull() ?: existing.length
+            val head = existing.substring(0, cut).trimEnd()
+            mem.writeText(head + "\n\n" + marker + "\n" + at + " (" + reason + ") — see memory/compactions/" + stamp + ".md\n")
         } catch (e: Exception) { Log.w("Orbit", "memory mirror", e) }
         return rec
     }

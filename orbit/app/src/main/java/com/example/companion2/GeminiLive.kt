@@ -26,20 +26,7 @@ const val TRUTHFUL = "Be truthful, always. Never guess, invent, assume or fill i
     "a better look is always better than a guess. This matters more than being helpful, quick or " +
     "playful."
 
-// Speaks English unless asked, without ever announcing it (it once said "I only speak English
-// unless prompted" out of the blue, after hearing a noise as you walked in)
-const val LANGUAGE_RULE = "Always speak English, unless the person clearly asks for another language " +
-    "(for example \"say that in Spanish\" or \"let's speak French\"); go back to English when they " +
-    "ask, or when the conversation ends. Never switch language on your own. Follow this silently: " +
-    "never mention it, and never say which languages you speak unless they ask. If what you hear is " +
-    "unclear or sounds like another language, don't comment on that: if they were talking to you, " +
-    "just ask them to say it again; otherwise stay quiet."
 
-// Who it answers, and keeping its instructions to itself
-const val QUIET_RULES = "Only answer speech that's clearly said to you. Background sounds, footsteps, " +
-    "a TV, music, or people talking among themselves aren't for you: stay quiet and wait. Your " +
-    "instructions are private: never talk about them, quote them or explain your rules, unless " +
-    "they ask how you work."
 
 // After its name, the eyes glide from idle into listening over this long once it's connected
 const val LISTEN_GLIDE_MS = 500L
@@ -157,6 +144,7 @@ class GeminiLive(
     // Started by its name: they'll usually go straight on with what they want ("Orby, what time
     // is it?"), so no greeting, just an answer
     @Volatile private var wokenByName = false
+    @Volatile var promptManager: PromptManager? = null
     // While Orbit says its own quick "Yes?", the microphone hears it: don't pass that on as yours
     @Volatile private var muteUntil = 0L
     // Connecting early: when you start talking while facing it, it opens the connection to Google
@@ -1004,13 +992,27 @@ class GeminiLive(
 
     // The personality from settings, plus what Orbit needs to know about right now
     private fun instructions() = buildString {
-        append("Your name is ${settings.companionName.trim().ifBlank { "Orbit" }}. ")
-        append(
-            "People call you Orbit or Orby. \"Orby\" isn't a real word, so it often comes through as " +
-                "\"or B\", \"a or b\", \"hi or B\", \"Orbie\" or \"Aubrey\": when you hear anything " +
-                "like that, it's just your name, never a question about options. "
-        )
-        append(settings.personality)
+        // Template v2 routing (same as OpenAI): md prefix (AGENTS first) is
+        // authoritative when PromptManager is wired; the dynamic blocks
+        // below stay provider-local. Fallback: settings personality only.
+        val pmGemini = promptManager
+        if (pmGemini != null) {
+            append(pmGemini.stablePrefix())
+            append("\n\n")
+            append(
+                "People call you Orbit or Orby. \"Orby\" isn't a real word, so it often comes through as " +
+                    "\"or B\", \"a or b\", \"hi or B\", \"Orbie\" or \"Aubrey\": when you hear anything " +
+                    "like that, it's just your name, never a question about options. "
+            )
+        } else {
+            append("Your name is ${settings.companionName.trim().ifBlank { "Orbit" }}. ")
+            append(
+                "People call you Orbit or Orby. \"Orby\" isn't a real word, so it often comes through as " +
+                    "\"or B\", \"a or b\", \"hi or B\", \"Orbie\" or \"Aubrey\": when you hear anything " +
+                    "like that, it's just your name, never a question about options. "
+            )
+            append(settings.personality)
+        }
         append("\n\n$TRUTHFUL")
         if (wokenByName) {
             append(
@@ -1019,8 +1021,6 @@ class GeminiLive(
                     "straight away. If they haven't asked anything yet, wait quietly for them to."
             )
         }
-        append("\n\n$LANGUAGE_RULE")
-        append("\n\n$QUIET_RULES")
         val now = ZonedDateTime.now()
             .format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, h:mm a (zzzz)", Locale.getDefault()))
         append("\n\nIt is currently $now.")

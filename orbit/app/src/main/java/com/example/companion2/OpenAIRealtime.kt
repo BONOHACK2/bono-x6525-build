@@ -1047,7 +1047,7 @@ class OpenAIRealtime(
     // providers sound like the same Orbit.
     // Single authoritative prompt assembly (PromptManager, R6). The provider
     // no longer invents its own personality: stable md-file prefix first
-    // (USER/MEMORY/TOOLS/LEARNING/AGENTS/IDENTITY/SOUL), then dynamic tail
+    // (AGENTS/USER/MEMORY/TOOLS/LEARNING/IDENTITY/SOUL), then dynamic tail
     // (date, reminders, top-k memories, compaction summary, recent turns of
     // the ONE main conversation, extra context). Fallback keeps the app
     // functional if the manager was not wired.
@@ -1060,8 +1060,6 @@ class OpenAIRealtime(
             append("Your name is ${settings.companionName.trim().ifBlank { "Orbit" }}. ")
             append(settings.personality)
             append("\n\n$TRUTHFUL")
-            append("\n\n$LANGUAGE_RULE")
-            append("\n\n$QUIET_RULES")
         }
     }
 

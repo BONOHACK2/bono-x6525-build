@@ -201,7 +201,7 @@ class MainActivity : ComponentActivity() {
                 settings,
                 if (BuildConfig.DEBUG) BuildConfig.GEMINI_API_KEY else "",
                 getSystemService(AudioManager::class.java)
-            )
+            ).also { it.promptManager = promptManager }
         } else {
             OpenAIRealtime(settings, getSystemService(AudioManager::class.java)).also {
                 it.workspace = workspace
