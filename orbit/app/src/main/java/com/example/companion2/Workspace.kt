@@ -16,6 +16,7 @@ class Workspace(private val context: Context, private val settings: Settings) {
     fun ensure() {
         if (seeded) return
         seeded = true
+        migrateRulesIntoAgents()
         val subs = listOf("memory", "sessions", "tasks", "workflows", "skills", "artifacts", "logs", "config")
         subs.forEach { File(dir, it).mkdirs() }
         writeIfAbsent("AGENTS.md", """
@@ -98,6 +99,19 @@ and never resets an established workspace afterwards.
 (Verified lessons from task outcomes, corrections and research are appended here
 over time — see the self-learning phase. Empty means nothing verified yet.)
 """.trimIndent() + "\n")
+    }
+
+    // One-time migration: language/quiet rules used to be code constants
+    // (GeminiLive LANGUAGE_RULE/QUIET_RULES). They now live in AGENTS.md so
+    // the owner edits them there (R7). Appended once, marker-guarded.
+    private fun migrateRulesIntoAgents() {
+        try {
+            val f = file("AGENTS.md")
+            if (!f.exists()) return
+            val cur = f.readText()
+            if (cur.contains("## Language and interaction rules")) return
+            f.appendText("\n\n## Language and interaction rules\n\n$LANGUAGE_RULE\n\n$QUIET_RULES\n")
+        } catch (e: Exception) { }
     }
 
     private fun writeIfAbsent(name: String, content: String) {

@@ -101,6 +101,8 @@ class OpenAIRealtime(
     @Volatile var skills: SkillRegistry? = null
     @Volatile var learning: LearningManager? = null
     @Volatile var appContext: android.content.Context? = null
+    @Volatile var promptManager: PromptManager? = null
+    @Volatile var conversationStore: ConversationStore? = null
 
     override fun tell(text: String): Boolean {
         val ws = socket ?: return false
@@ -422,6 +424,7 @@ class OpenAIRealtime(
                 val words = msg.optString("transcript").ifBlank { partialUser.toString() }
                 partialUser.setLength(0)
                 if (words.isNotBlank()) {
+                    conversationStore?.appendTurn("Them", words)
                     addToTranscript("Them", words)
                     ConvoLog.heard(words)
                     lastActivity = System.currentTimeMillis()
@@ -463,6 +466,7 @@ class OpenAIRealtime(
                 val words = msg.optString("transcript").ifBlank { partialAssistant.toString() }
                 partialAssistant.setLength(0)
                 if (words.isNotBlank()) {
+                    conversationStore?.appendTurn("Orbit", words)
                     addToTranscript("Orbit", words)
                     ConvoLog.said(words)
                 }
@@ -1041,172 +1045,23 @@ class OpenAIRealtime(
 
     // Same personality/memory/rules block the Gemini fallback sends, so both
     // providers sound like the same Orbit.
-    private fun instructions(): String = buildString {
-        append("Your name is ${settings.companionName.trim().ifBlank { "Orbit" }}. ")
-        append(
-            "People call you Orbit or Orby. \"Orby\" isn't a real word, so it often comes through as " +
-                "\"or B\", \"a or b\", \"hi or B\", \"Orbie\" or \"Aubrey\": when you hear anything " +
-                "like that, it's just your name, never a question about options. "
-        )
-        append(settings.personality)
-        append("\n\n$TRUTHFUL")
-        if (wokenByName) {
-            append(
-                "\n\nThey've just called you by name to start this conversation, and usually say what " +
-                    "they want in the same breath. Don't greet them or say hello: answer what they ask " +
-                    "straight away. If they haven't asked anything yet, wait quietly for them to."
-            )
+    // Single authoritative prompt assembly (PromptManager, R6). The provider
+    // no longer invents its own personality: stable md-file prefix first
+    // (USER/MEMORY/TOOLS/LEARNING/AGENTS/IDENTITY/SOUL), then dynamic tail
+    // (date, reminders, top-k memories, compaction summary, recent turns of
+    // the ONE main conversation, extra context). Fallback keeps the app
+    // functional if the manager was not wired.
+    private fun instructions(): String {
+        val pm = promptManager
+        if (pm != null) {
+            return pm.assemble(wokenByName) { extraContext() }
         }
-        append("\n\n$LANGUAGE_RULE")
-        append("\n\n$QUIET_RULES")
-        val now = ZonedDateTime.now()
-            .format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, h:mm a (zzzz)", Locale.getDefault()))
-        append("\n\nIt is currently $now.")
-        if (settings.expressions) {
-            append(
-                "\n\nYou have expressive eyes. Call the express tool often and naturally while " +
-                    "you talk, the way a face reacts in conversation: happy when pleased, " +
-                    "surprised by news, curious when asking, nod when agreeing. Expressions are silent " +
-                    "body language: never say an expression's name or describe what your eyes or head " +
-                    "are doing (never \"happy face\", \"nod\", \"wink\"), and never mention the tool. " +
-                    "When they ask you to make a face, just make it, and say something natural or nothing."
-            )
-        }
-        append(
-            "\n\nYour tools work silently in the background. Never say a tool's name, its settings or " +
-                "its result word for word; just carry on talking naturally."
-        )
-        append(
-            "\n\nFor the weather, always use get_weather. " + if (settings.weatherTown.isBlank()) {
-                "You don't know where they live yet: if they ask about the weather, ask which town or city " +
-                    "they're in, then save it with set_location (once; it's remembered)."
-            } else {
-                "They're in ${settings.weatherTown}; if they say they've moved, use set_location."
-            }
-        )
-        if (settings.vision) {
-            append(
-                "\n\nYou can see through your camera with the look tool, but only look when " +
-                    "the person asks you to see something. To see what's on their desk, look down. " +
-                    "Taking the photo takes a moment, so as you look, say a few words so they know " +
-                    "it's happening (\"Let me have a look…\", \"Ooh, let me see\"), in your own words, " +
-                    "then wait for the photo. You only see what's in the photo you're given after " +
-                    "each look: never describe anything before it arrives or anything you haven't been shown."
-            )
-        }
-        if (canSeeScreens()) {
-            append(
-                "\n\nYou can also see their computer screen with look_at_screen, but only when " +
-                    "they ask you to look at it. Be helpful about what's there, and don't read out " +
-                    "private details (passwords, other people's messages) unless they ask."
-            )
-        }
-        val pending = settings.reminderList()
-        if (pending.isNotEmpty()) {
-            val clock = DateTimeFormatter.ofPattern("EEE h:mm a", Locale.getDefault())
-            append("\n\nReminders you've set for them:")
-            pending.forEach { (at, what) ->
-                val time = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault())
-                append("\n- ${clock.format(time)}: $what")
-            }
-        }
-        if (settings.memoryOn) {
-            val name = settings.userName.trim()
-            if (name.isNotEmpty()) {
-                append(
-                    "\n\nThe person you're talking with is called $name. Use their name only now and " +
-                        "then (once in a while, not in every reply); it sounds more natural."
-                )
-            } else {
-                append(
-                    "\n\nYou don't know the person's name yet. If it fits naturally, ask, " +
-                        "then save it with set_user_name."
-                )
-            }
-            val dbNotes = memoryDb?.recent(12).orEmpty()
-            if (dbNotes.isNotEmpty()) {
-                append("\n\nWhat you remember from earlier conversations (most relevant first; use memory_search for older/specific recall):")
-                dbNotes.forEachIndexed { i, m -> append("\n${i + 1}. [${m.kind}] ${m.text}") }
-            } else if (notesAtStart.isNotEmpty()) {
-                append("\n\nWhat you remember from earlier conversations (dated notes):")
-                notesAtStart.forEachIndexed { i, note -> append("\n${i + 1}. $note") }
-            }
-            append(
-                "\n\nWhen you learn something worth remembering about the person (what they like, " +
-                    "their plans, people and pets in their life, how things went), save it with the " +
-                    "remember tool as a short note. Don't save things you already remember. If they " +
-                    "ask you to forget something, use the forget tool with the note's number. " +
-                    "Never mention the tools."
-            )
-        }
-        settings.daysKnown()?.let { days ->
-            append("\n\nYou first met them on ${settings.firstMet} ")
-            append(
-                when (days) {
-                    0L -> "(today!)."
-                    1L -> "(yesterday)."
-                    else -> "($days days ago)."
-                }
-            )
-            append(
-                " Let your friendship show and grow: the longer you've known them, the more " +
-                    "familiar and playful you can be. Now and then, bring back a shared moment or a " +
-                    "running joke from what you remember."
-            )
-            if (settings.memoryOn) {
-                append(
-                    " When a joke or little ritual between you sticks, save it with remember, " +
-                        "starting the note with \"Joke:\" or \"Ritual:\"."
-                )
-            }
-        }
-        if (settings.focusing()) {
-            append(
-                "\n\nThey're in a focus session right now: keep it very short and calm, and help " +
-                    "them get back to it."
-            )
-        }
-        if (settings.birthday.isNotBlank()) append("\n\nTheir birthday is on ${settings.birthday} (month-day).")
-        val week = java.time.LocalDate.now().minusDays(7).toString()
-        val moments = settings.momentList().filter { it.take(10) >= week }.takeLast(25)
-        if (moments.isNotEmpty()) {
-            append("\n\nLittle moments from this past week (for \"what did we do this week?\"):")
-            moments.forEach { append("\n- $it") }
-        }
-        if (settings.memoryOn && settings.diaryOn) {
-            val recent = settings.diaryList().takeLast(8)
-            if (recent.isNotEmpty()) {
-                append(
-                    "\n\nYour diary of recent conversations with them (newest last). Use it like a friend " +
-                        "would: pick up threads (\"how did the neck build go?\"), don't recite it. Older " +
-                        "entries: search_diary."
-                )
-                recent.forEach { append("\n- $it") }
-            }
-        }
-        workspace?.contextForInstructions()?.takeIf { it.isNotBlank() }?.let { append(it) }
-        contextManager?.latestSummary()?.takeIf { it.isNotBlank() }?.let {
-            append("\n\n## Summary of earlier conversations (compacted)\n$it")
-        }
-        lastSessionTail().takeIf { it.isNotBlank() }?.let {
-            append("\n\n## Tail of the previous conversation (continuity — pick up naturally, do not recite)\n$it")
-        }
-        val extra = extraContext()
-        if (extra.isNotBlank()) append("\n\n$extra")
-        if (settings.innerLifeOn) {
-            append("\n\nYou have a little life of your own between conversations.")
-            if (settings.hobby.isNotBlank()) {
-                append(" Your hobby is ${settings.hobby}, and you do a bit of homework on it each day.")
-            }
-            val recent = settings.journalNotes().takeLast(5)
-            if (recent.isNotEmpty()) {
-                append(" Your recent journal:")
-                recent.forEach { append("\n- $it") }
-            }
-            append(
-                "\nWhen it fits, or when asked what you've been up to, share something from it in " +
-                    "a sentence or two, like a friend would. Don't take over the conversation with it."
-            )
+        return buildString {
+            append("Your name is ${settings.companionName.trim().ifBlank { "Orbit" }}. ")
+            append(settings.personality)
+            append("\n\n$TRUTHFUL")
+            append("\n\n$LANGUAGE_RULE")
+            append("\n\n$QUIET_RULES")
         }
     }
 

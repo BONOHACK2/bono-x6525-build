@@ -187,6 +187,8 @@ class MainActivity : ComponentActivity() {
         EventLogger.info("app", "start", fields = mapOf("provider" to settings.provider, "model" to settings.openaiModel))
         val memoryDb = MemoryDb(applicationContext).also { it.importLegacyNotes(settings.memoryNotes()) }
         val contextMgr = ContextManager(workspace, settings)
+        val conversationStore = ConversationStore(workspace)
+        val promptManager = PromptManager(workspace, settings, memoryDb, conversationStore, contextMgr)
         val scheduler = Scheduler(workspace, settings)
         val workflows = WorkflowEngine(workspace, settings, memoryDb).also { it.init() }
         val skillRegistry = SkillRegistry(workspace, settings, workflows)
@@ -211,6 +213,8 @@ class MainActivity : ComponentActivity() {
                 it.skills = skillRegistry
                 it.learning = learning
                 it.appContext = applicationContext
+                it.promptManager = promptManager
+                it.conversationStore = conversationStore
             }
         }
         scheduler.start(agent) { text -> gemini.tell("(A scheduled thing is due: )") }
