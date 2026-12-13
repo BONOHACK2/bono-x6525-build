@@ -512,8 +512,9 @@ class OpenAIRealtime(
     // User barged in: stop playback now, drop queued audio (Speaker generation),
     // tell the server how much of the item actually played, cancel the response.
     private fun interruptPlayback(ws: WebSocket) {
+        val wasPlaying = speaker.busy()
         speaker.stop()
-        if (responseActive) {
+        if (responseActive && wasPlaying) {
             if (currentItemId.isNotBlank()) {
                 val endMs = (playedSamples * 1000L / 24000).toInt()
                 ws.send(JSONObject().put("type", "conversation.item.truncate")
@@ -638,8 +639,12 @@ class OpenAIRealtime(
         // Always resume: in the OpenAI dialect the function call ended the
         // response; without response.create the turn dies silently (REG-11,
         // measured 40/46 turns). The resume arg is retained for call-site intent.
+        if (!resumeInstructions.isNullOrBlank()) {
+            val item2 = JSONObject().put("type", "message").put("role", "user")
+                .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", resumeInstructions)))
+            ws.send(JSONObject().put("type", "conversation.item.create").put("item", item2).toString())
+        }
         val rc = JSONObject().put("type", "response.create")
-        if (!resumeInstructions.isNullOrBlank()) rc.put("instructions", resumeInstructions)
         ws.send(rc.toString())
         responseActive = true
     }
